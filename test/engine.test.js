@@ -382,3 +382,50 @@ test("snapshot is plain JSON", async () => {
   assert.doesNotThrow(() => JSON.stringify(snap));
   assert.equal(snap.balances["A-1"], 9000);
 });
+
+// Hand-made nights (test/nights/*.json): the fake evaluator returns only what the RULES decided
+// (taken from the expected body). Everything else (balances, holds, capacity, freeze, frozen
+// accounts, insufficient funds, verdicts) the engine must compute itself and match the hand calculation.
+for (const file of fs.readdirSync(path.join(__dirname, "nights")).filter((f) => f.endsWith(".json"))) {
+  test(`hand-made night ${file}: engine ledger agrees with the hand calculation`, async () => {
+    const doc = JSON.parse(fs.readFileSync(path.join(__dirname, "nights", file), "utf8"));
+    const SYSTEM = new Set(["ACCOUNT_FROZEN", "INSUFFICIENT_FUNDS"]);
+    const script = {};
+    for (const d of doc.deliveries) {
+      const b = d.body;
+      if (!Array.isArray(b.matched_rules) || b.decision === "ACK" || SYSTEM.has(b.reason_codes[0])) continue;
+      const capacity = b.reason_codes[0] === "HOLD_CAPACITY_EXCEEDED";
+      const ruleDecision = capacity ? "HOLD" : b.decision;
+      script[d.event.seq] = {
+        decision: ruleDecision,
+        reasons: capacity ? ["ACCOUNT_TAKEOVER"] : b.reason_codes,
+        matchedRules: b.matched_rules.map((id) => ({ id, then: { decision: ruleDecision, freeze: b.actions.length > 0 } })),
+        facts: b.facts,
+      };
+    }
+    engine.__setDeps({ ...currentFakes(script), compileRuleset: async (raw) => ({ version: raw.version, default: raw.default, rules: [] }) });
+    let night;
+    const seen = new Set();
+    for (const d of doc.deliveries) {
+      if (seen.has(d.event.seq)) continue; // duplicates are the sequencer's job (M1)
+      seen.add(d.event.seq);
+      const r = d.event.type === "SESSION_START" ? await engine.startNight(d.event) : await engine.processEvent(night, d.event);
+      if (r.night) night = r.night;
+      assert.equal(r.status, d.status, `${file} seq ${d.event.seq} status`);
+      assert.deepEqual(strip(r.body), strip(d.body), `${file} seq ${d.event.seq} body`);
+    }
+  });
+}
+
+function currentFakes(script) {
+  return {
+    getFact: (night, event, k) => (k === "__seq" ? event.seq : undefined),
+    computeFacts: (night, event) => (script[event.seq] && script[event.seq].facts) || {},
+    factKeywords: () => [],
+    evaluate: (ruleset, get) => {
+      const s = script[get("__seq")];
+      if (!s) return { decision: ruleset.default.decision, reasons: [ruleset.default.reason], matched: [], matchedRules: [], trace: [], usedDefault: true };
+      return { decision: s.decision, reasons: s.reasons, matched: s.matchedRules.map((r) => r.id), matchedRules: s.matchedRules, trace: [], usedDefault: s.matchedRules.length === 0 };
+    },
+  };
+}

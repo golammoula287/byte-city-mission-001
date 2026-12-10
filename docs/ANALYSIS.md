@@ -124,6 +124,7 @@ If seq 3 were wrongly given up, `f.failed_logins_45m` = 1 → APPROVE: one order
 | D9 | `received_at` earlier than `ts` | 400 INVALID_FIELD | "Never earlier than ts", so an impossible value | medium |
 | D10 | Default decision HOLD/DECLINE with no matched rule | Capacity (step 5) applies to a default HOLD; no freeze (no matched DECLINE rule) | Steps 5–6 read "the decision", "any matched DECLINE rule" | high |
 | D11 | Hold capacity hour | `ts.slice(0,13)` (ts is always +06:00 = Dhaka clock), counted only for final HOLDs; never refunded within the hour | §10.3 | high |
+| D12 | One rule of a new ruleset cannot be translated | That rule becomes never-match (`any: []`); the rest of the ruleset goes live and the event gets its ACK. 422 only if nothing usable can be built. | Rule Language §1.8: "The expected answer is always the ACK, so a 422 fails that event's checks, and every later answer is graded against the correct rules." A 422 keeps the *old* ruleset live, which is wrong for every later event; a never-match rule is wrong only where that one rule would have matched. | high |
 
 D1 and D2 live in exactly one function, `combine()` in `src/evaluator.js`, so a later change takes minutes.
 

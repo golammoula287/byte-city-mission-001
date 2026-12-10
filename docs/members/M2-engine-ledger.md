@@ -1,0 +1,112 @@
+# M2: Engine, Ledger, Pipeline (integration owner)
+
+**Branch:** `m2-engine` · **Owns:** `src/engine.js`, `src/ledger.js`, `test/engine.test.js`, `test/nights/*.json`
+**Scoring dimensions you carry:** Ledger (10), Consequences/Taka (12), Concurrency (12, shared with M1), and Rule engine (14, shared with M3/M4).
+**Assigned to: Arif (`arifshekhk8`), team leader.** You also review and merge every PR into `main` (checklist: `docs/PLAN.md` §7), run the integration (Phase 2), own the final deploy, and submit the form.
+
+## Your plan
+
+| Time | Task |
+|---|---|
+| 18:55 – 19:45 | `engine.js` + `ledger.js` using **fake** compiler/facts/evaluator (hard-code the Night 0 compiled rules from Rule Language §1.7) |
+| 19:45 – 20:15 | `test/engine.test.js` + 3–4 hand-made nights in `test/nights/` (format of `docs/spec/night0.json`) |
+| 20:15 – 20:45 | **Integration:** merge M1 → M3 → M4 → M2 PRs, swap fakes for real modules, Night 0 replay to 100 % |
+| 20:45 – 21:40 | Run all nights live, triage failures to the owners, final merge at 21:40 |
+
+## Done when
+- [ ] The 7-step pipeline matches Statement §10.2 exactly, including the "steps 5–7 always follow step 4" rule
+- [ ] HOLD reserve, release and capture, INTERNAL credits, freeze, capacity per Dhaka hour, and confirmed-fraud payees are all tested
+- [ ] Hand-made nights cover each mechanic, with expected answers computed by hand from the spec
+- [ ] `main` passes `npm test` and the Night 0 replay at 21:40
+
+---
+
+## Master prompt (paste everything below into your AI coding tool, opened at the repo root)
+
+```text
+You are working in the repo "byte-city-mission-001", a Node.js (>=18, CommonJS, node:test) service for the RUET CSE Fest
+"Night Watch" contest: a real-time bank fraud rule engine. A grader streams events to POST /decide and compares every response
+field by field. Correctness against the spec is everything. Code freeze 21:40 BST today.
+
+FIRST read, in full: docs/PLAN.md, docs/CONTRACTS.md, docs/spec/problem_statement.txt sections 7, 8, 10 and 11,
+docs/spec/rule_language.txt sections 1.1-1.3, 1.7 (the R-2 example) and 1.8, and docs/spec/night0.json.
+Those documents are the source of truth. If anything below conflicts with them, they win.
+
+I am M2. I own ONLY: src/engine.js, src/ledger.js, test/engine.test.js, test/nights/*.json. Do not edit other files.
+Code against docs/CONTRACTS.md exactly. Until M3/M4 merge, use small local fakes in the tests (e.g. a hand-written compiled
+ruleset equal to the R-2 example in Rule Language §1.7), never by editing their files.
+
+GIT RULES (strict):
+- Work ONLY on branch m2-engine: `git fetch origin && git switch -c m2-engine origin/main`. Push ONLY to m2-engine
+  (`git push -u origin m2-engine`). NEVER push your own code straight to main; it goes in through a Pull Request like
+  everyone else's. To get teammates' merged work: `git fetch origin && git merge origin/main`.
+- As the leader you are the only one who merges Pull Requests into main (on GitHub).
+- Run `git config core.hooksPath .githooks` once.
+- NEVER add "Co-Authored-By", "Generated with ...", or any AI attribution to commits or PR text.
+- When merging PRs on GitHub use "Create a merge commit" or "Rebase and merge", never "Squash and merge".
+- Small commits, imperative messages, push often.
+
+IMPLEMENT (engine.js; ledger.js holds the balance/hold/capacity helpers):
+
+startNight(event)  // SESSION_START
+- Build the Night object from CONTRACTS §2: balance map from config.accounts (opening balances), accounts set,
+  frozen = empty, holds, holdsUsed, confirmedFraud, history = [], decisions = new Map().
+- defaultOutcome = config.rules.default. ruleset = await compileRuleset(config.rules).
+- null -> return { night, status: 422, body: {error:"COMPILATION_FAILED"} }: the night still exists with its accounts but NO
+  rules; every later event that reaches the rule engine gets defaultOutcome. Otherwise ACK.
+- Append the event to history.
+
+processEvent(night, event), called strictly in seq order, once per seq:
+- RULES_UPDATE: compiled = await compileRuleset(event.rules). Success -> night.ruleset = compiled, night.defaultOutcome =
+  event.rules.default, ACK. Failure -> keep the previous ruleset AND default, answer 422 {"error":"COMPILATION_FAILED"}.
+- SESSION_END, LOGIN, SIM_SWAP, DEVICE_CHANGE, PASSWORD_RESET, BENEFICIARY_ADD -> plain ACK:
+  {"decision":"ACK","reason_codes":["NONE"],"matched_rules":[],"actions":[]}
+- ANALYST_VERDICT (plain ACK always). Look up night.decisions.get(event.ref_seq):
+  * if it exists, its decision was HOLD and the hold is still open: FRAUD -> release (balance += amount, hold closed);
+    LEGIT -> capture (hold closed, money stays debited; if it was an INTERNAL transfer credit the receiving A- account now).
+  * any other case (not a HOLD, already resolved, never processed, given up, a future seq, not a money event) -> no money effect.
+  * FRAUD on a referenced event of type TRANSFER (whatever we decided) -> confirmedFraud.add(that event's counterparty.account_id).
+    A repeated verdict changes nothing more.
+- Money in (SALARY_CREDIT, REMITTANCE_IN): credit, even into a frozen account. Body: decision APPROVE, reason_codes ["NONE"],
+  matched_rules [], actions [], balance_after, facts {}, explanation.
+- Money out (TRANSFER, MFS_CASHOUT, CARD_TXN, BILL_PAY), pipeline in this exact order:
+  2. account frozen -> DECLINE ["ACCOUNT_FROZEN"], matched [], actions [], facts {}.
+  3. available balance < amount -> DECLINE ["INSUFFICIENT_FUNDS"], matched [], actions [], facts {}.
+  4. Rule engine. get = k => facts.getFact(night, event, k).
+     If night.ruleset is null: decision/reason from defaultOutcome, matched [], facts {}.
+     Else: keys = evaluator.factKeywords(night.ruleset); facts = facts.computeFacts(night, event, keys);
+     r = evaluator.evaluate(night.ruleset, get) -> decision, reasons, matched ids.
+     IMPORTANT: compute facts and evaluate BEFORE applying any money effect and BEFORE pushing this event to history.
+  5. Hold capacity: if decision is HOLD and holdsUsed[ts.slice(0,13)] >= config.hold_capacity_per_hour -> decision APPROVE,
+     reason_codes ["HOLD_CAPACITY_EXCEEDED"], matched_rules unchanged, facts unchanged.
+  6. Freeze: if the FINAL decision is DECLINE and any matched rule has then.decision DECLINE and then.freeze true ->
+     actions [{"type":"FREEZE","account_id": event.account_id}] and freeze the account for the rest of the night. Else actions [].
+  7. Apply: APPROVE -> debit (INTERNAL: also credit counterparty.account_id immediately). HOLD -> reserve (debit the available
+     balance, store holds[seq] = {accountId, amount, toAccount: INTERNAL ? counterparty.account_id : null, open:true},
+     holdsUsed[hour]++). DECLINE -> nothing. balance_after = available balance of event.account_id after this.
+  Steps 5-7 always follow step 4. The default decision can itself be HOLD or DECLINE: capacity and freeze rules still apply
+  (no matched rule means no freeze).
+- After deciding ANY valid event: night.decisions.set(seq, {type, decision, event}) and night.history.push({seq, type,
+  tsMs: Date.parse(ts), event}). History includes declined events, non-money events, everything valid and new.
+- explanation (money events only, not graded but required), e.g.
+  "HOLD by R-ATO-03 (ACCOUNT_TAKEOVER); facts: f.mins_since_sim_swap=15, counterparty.is_new=true".
+- Return { status: 200, body }. Field names exactly: decision, reason_codes, matched_rules, actions, balance_after, facts,
+  explanation. Integers stay integers.
+
+TESTS: test/engine.test.js with node:test (Night 0 sequence gives the exact expected body of seq 6: HOLD, ["ACCOUNT_TAKEOVER"],
+["R-ATO-03"], balance_after 65000), plus one test per mechanic: insufficient funds, frozen account declines but credits still land,
+freeze action, capacity exceeded within one hour and fresh capacity next hour, FRAUD release, LEGIT capture with INTERNAL credit,
+verdict on non-HOLD (no effect), confirmed_fraud set after FRAUD on a TRANSFER, failed SESSION_START compile -> default.
+
+NIGHTS: write 3-4 files in test/nights/ in the exact format of docs/spec/night0.json (deliveries with event, wave, status, body).
+Compute every expected body BY HAND from the spec, with simple rules written in the desk's English style (Rule Language §1.7).
+Cover: ledger + holds + verdicts; capacity; freeze then later declines; duplicates and an out-of-order wave.
+
+When done with a task, run `npm test`, commit, push, and summarise what changed and what is left.
+```
+
+## Integration checklist (20:15)
+1. Merge order: M1 (skeleton and sessions) → M3 → M4 → M2. Resolve conflicts in owners' favour.
+2. `npm install && npm test`
+3. `PORT=3000 npm start` and in another terminal `node test/replay.js docs/spec/night0.json`
+4. Then every `test/nights/*.json`. Send each failure to its owner with seq, field, expected and actual values.

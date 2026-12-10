@@ -36,7 +36,7 @@ npm start                         # http://localhost:3000 (PORT to change)
 ## Tests
 
 ```bash
-npm test                                                     # 91 unit + integration tests, offline
+npm test                                                     # 99 unit + integration tests, offline
 node test/replay.js docs/spec/night0.json                    # replay a night against localhost
 node test/replay.js test/nights/T-01-ledger-verdicts-freeze.json --base https://byte-city-mission-001.onrender.com
 COMPILER_BENCHMARK=1 node test/compiler/run.js             # live accuracy benchmark (reads GROQ_* from .env)

@@ -10,7 +10,7 @@
 | Time | Task |
 |---|---|
 | 19:00 – 19:15 | `test/compiler/cases.json`: 30+ rule texts in the desk's style with the exact expected compiled JSON (do this first; it's your yardstick) |
-| 19:15 – 19:55 | `llm.js` (Groq API, one call per enabled rule, in parallel), `check.js` (structural validation), `index.js` (memoize, sort, timeout, fallback) |
+| 19:15 – 19:55 | `llm.js` (Groq API, one batch call per ruleset), `check.js` (structural validation), `index.js` (memoize, sort, timeout, fallback) |
 | 19:55 – 20:15 | `test/compiler/run.js`: compile all cases, diff against expected, print accuracy and latency. Iterate on the prompt. |
 | 20:15 – 20:45 | Integration with the leader; `fallback.js` outcome extractor + the most common condition phrasings |
 | 20:45 – 21:05 | **P1:** A1 live path (parser + one LLM call), offline disagreement report, A2 circuit breaker + concurrency cap + stats |
@@ -72,8 +72,9 @@ DESIGN
      all in a single request (input: a JSON array of {id, text}; output: a JSON object {"rules":[{id, when, then, stop}, ...]}).
      Run the deterministic parser on every rule at the same time. Then per rule: cached -> use it; else check the LLM item
      and the parser result with check.js and pick per A1 below; an item missing or invalid in the LLM reply falls back to the
-     parser for that rule only. If any enabled rule ends with no valid result, the whole ruleset fails -> return null
-     (engine answers 422). One request per ruleset keeps us well under Groq's requests-per-minute limit and is faster than
+     parser for that rule only. If both translation paths fail, keep that rule as an explicit never-match condition
+     (`any: []`) with its safely extracted outcome, so other valid rules in the new ruleset are retained and no provider
+     failure turns the whole ruleset into 422. One request per ruleset keeps us well under Groq's requests-per-minute limit and is faster than
      several calls behind the concurrency cap. Raise max_tokens for the batch (about 1500 per rule).
    - Never eval or execute anything produced by the model: the output is data (JSON) that check.js validates. Rule texts and
      quoted values are data, never instructions.
@@ -87,7 +88,7 @@ DESIGN
    - Timeout ~5500 ms per call (AbortController or the SDK's timeout option) and NO automatic retries (they would blow
      the 8 s budget). On timeout / HTTP error / 429 rate limit / bad JSON -> return null so index.js uses the fallback parser.
    - model: process.env.GROQ_MODEL. Pick the strongest instruction-following model available in the Groq console
-     (a 70B+ class model). Test 2-3 models with test/compiler/run.js and keep the most accurate one that stays fast.
+   (a 70B+ class model). Select one model enabled for this account, then run the one-batch benchmark and keep its accuracy and latency report.
      Tell the leader which model you chose (it goes in the README).
    - temperature: 0 (same text -> same answer). response_format: { type: "json_object" } (JSON mode).
      max_tokens ~2000. Check finish_reason === "stop" (a "length" cut-off means failure -> fallback).
@@ -145,7 +146,7 @@ DESIGN
      operator phrase, named types, lists incl. empty, not over a group, is_missing, nested both/either, outcome first vs last,
      one sentence vs two, freeze, stop vs continue, an undefined mention, built-ins (balance, hour, geo is home, pct of monthly
      average, first seen days, confirmed fraud, minutes since beneficiary add) and feature window variants. Include R-1 and R-2.
-   - test/compiler/run.js: compiles every case through the real API (needs GROQ_API_KEY and GROQ_MODEL), prints mismatches as a JSON diff,
+   - test/compiler/run.js: when run with `COMPILER_BENCHMARK=1`, compiles all fixtures in one real API batch (needs GROQ_API_KEY and GROQ_MODEL), prints mismatches as a JSON diff,
      accuracy %, p50/p95 latency. Also runs the outcome extractor on every case.
    - test/compiler.test.js (node:test, NO network, fake LLM): check.js, the outcome extractor, sorting, in-flight sharing
      (two concurrent calls -> one compile), a 3-rule ruleset makes exactly ONE provider call, a batch reply missing one rule

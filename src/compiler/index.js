@@ -203,7 +203,8 @@ async function compileInternal(raw, deadline) {
   const remoteByIndex = new Map();
   if (batch && batch.ok && batch.candidate && Array.isArray(batch.candidate.rules)) {
     for (const item of batch.candidate.rules) {
-      if (item && typeof item.id === "string" && !remoteByIndex.has(item.id)) {
+      if (item && typeof item.id === "string" && /^(0|[1-9]\d*)$/.test(item.id)
+        && Number(item.id) < pendingRules.length && !remoteByIndex.has(item.id)) {
         const { id, ...candidate } = item;
         remoteByIndex.set(Number(id), candidate);
       }
@@ -211,11 +212,15 @@ async function compileInternal(raw, deadline) {
   }
 
   const retryIssues = {};
+  const literalRejected = new Set();
   pendingRules.forEach((rule, index) => {
     const candidate = remoteByIndex.get(index);
     if (candidate && validateCompiledRule(candidate)) {
       const issues = literalProblems(rule.text, candidate);
-      if (issues.length) retryIssues[String(index)] = issues;
+      if (issues.length) {
+        retryIssues[String(index)] = issues;
+        literalRejected.add(index);
+      }
     }
   });
   if (Object.keys(retryIssues).length && deadline - now() > 250) {
@@ -227,11 +232,15 @@ async function compileInternal(raw, deadline) {
         if (validateCompiledRule(candidate)) {
           const index = Number(item.id);
           const rule = pendingRules[index];
-          if (rule && literalProblems(rule.text, candidate).length < retryIssues[item.id].length) remoteByIndex.set(index, candidate);
+          if (rule && literalProblems(rule.text, candidate).length === 0) {
+            remoteByIndex.set(index, candidate);
+            literalRejected.delete(index);
+          }
         }
       }
     }
   }
+  for (const index of literalRejected) remoteByIndex.delete(index);
 
   const conflicts = [];
   if (process.env.COMPILER_ADJUDICATE === "1" && deadline - now() > ADJUDICATION_RESERVE_MS && Date.now() >= circuitUntil) {

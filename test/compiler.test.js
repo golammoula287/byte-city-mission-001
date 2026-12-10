@@ -188,6 +188,34 @@ test("a batch is retried once when a candidate drops a number or quoted literal"
   }
 });
 
+test("a retry that still drops a required literal is discarded in favor of the parser", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  const text = cases[3].text.replace("50000", "50001");
+  const expected = structuredClone(cases[3].expected);
+  expected.when.value = 50001;
+  let calls = 0;
+  llm.compileBatch = async (items) => {
+    calls += 1;
+    return { ok: true, candidate: { rules: [{ id: items[0].id, ...{
+      ...expected,
+      when: { ...expected.when, value: 50000 }
+    } }] } };
+  };
+  try {
+    const compiled = await compiler.compileRuleset(ruleset(text, "literal-retry-reject"));
+    assert.equal(calls, 2);
+    assert.deepEqual(compiled.rules[0].when, expected.when);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
 test("failed batch translation is not cached, and compiles as an explicit never-match rule", async () => {
   const original = llm.compileBatch;
   const priorKey = process.env.GROQ_API_KEY;

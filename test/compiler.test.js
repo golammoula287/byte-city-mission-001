@@ -216,6 +216,79 @@ test("a retry that still drops a required literal is discarded in favor of the p
   }
 });
 
+test("quoted values must be present in conditions even when they match an outcome word", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  const text = 'If the transfer rail equals "HOLD", hold it for the analysts as mule activity and keep checking the rest.';
+  const expected = fallback.compileRule(text);
+  let calls = 0;
+  llm.compileBatch = async (items) => {
+    calls += 1;
+    const candidate = calls === 1
+      ? { ...expected, when: { fact: "event.rail", op: "eq", value: "RTGS" } }
+      : expected;
+    return { ok: true, candidate: { rules: [{ id: items[0].id, ...candidate }] } };
+  };
+  try {
+    const compiled = await compiler.compileRuleset(ruleset(text, "literal-outcome-collision"));
+    assert.equal(calls, 2);
+    assert.deepEqual(compiled.rules[0].when, expected.when);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("adjudication stays off by default and batches conflicts only when explicitly enabled", async () => {
+  const originalCompile = llm.compileBatch;
+  const originalAdjudicate = llm.adjudicateBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  const priorAdjudicate = process.env.COMPILER_ADJUDICATE;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  delete process.env.COMPILER_ADJUDICATE;
+  let adjudicationCalls = 0;
+  llm.compileBatch = async (items) => ({ ok: true, candidate: { rules: items.map((item) => {
+    const local = fallback.compileRule(item.text);
+    return { id: item.id, ...local, when: { ...local.when, op: "lt" } };
+  }) } });
+  llm.adjudicateBatch = async (items) => {
+    adjudicationCalls += 1;
+    return { ok: true, candidate: { rules: items.map((item) => ({ id: item.id, ...item.local })) } };
+  };
+  try {
+    const disabledText = "If the transfer amount is no more than 15101 Taka, hold it for the analysts as a dormant reactivation and keep checking the rest.";
+    const disabled = await compiler.compileDebug(ruleset(disabledText, "adjudication-off"));
+    assert.equal(disabled.compiled.rules[0].when.op, "lt", "unadjudicated disagreement follows the validated LLM candidate");
+    assert.equal(adjudicationCalls, 0);
+
+    process.env.COMPILER_ADJUDICATE = "1";
+    const enabledTextA = "If the transfer amount is no more than 15102 Taka, hold it for the analysts as a dormant reactivation and keep checking the rest.";
+    const enabledTextB = "If the transfer amount is no more than 15103 Taka, hold it for the analysts as a dormant reactivation and keep checking the rest.";
+    const raw = ruleset(enabledTextA, "adjudication-a", { rules: [
+      { id: "adjudication-b", priority: 20, enabled: true, text: enabledTextB }
+    ] });
+    const enabled = await compiler.compileDebug(raw);
+    assert.equal(adjudicationCalls, 1);
+    assert.ok(enabled.perRule.every(({ source }) => source === "adjudicated"));
+    assert.deepEqual(enabled.compiled.rules.map(({ when }) => when), [
+      fallback.compileRule(enabledTextA).when,
+      fallback.compileRule(enabledTextB).when
+    ]);
+  } finally {
+    llm.compileBatch = originalCompile;
+    llm.adjudicateBatch = originalAdjudicate;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+    if (priorAdjudicate === undefined) delete process.env.COMPILER_ADJUDICATE; else process.env.COMPILER_ADJUDICATE = priorAdjudicate;
+  }
+});
+
 test("failed batch translation is not cached, and compiles as an explicit never-match rule", async () => {
   const original = llm.compileBatch;
   const priorKey = process.env.GROQ_API_KEY;

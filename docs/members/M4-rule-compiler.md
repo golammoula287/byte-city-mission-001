@@ -88,7 +88,7 @@ DESIGN
    - Timeout ~5500 ms per call (AbortController or the SDK's timeout option) and NO automatic retries (they would blow
      the 8 s budget). On timeout / HTTP error / 429 rate limit / bad JSON -> return null so index.js uses the fallback parser.
    - model: process.env.GROQ_MODEL. Pick the strongest instruction-following model available in the Groq console
-     (a 70B+ class model). Test 2-3 models with test/compiler/run.js and keep the most accurate one that stays fast.
+   (a 70B+ class model). Select one model enabled for this account, then run the one-batch benchmark and keep its accuracy and latency report.
      Tell the leader which model you chose (it goes in the README).
    - temperature: 0 (same text -> same answer). response_format: { type: "json_object" } (JSON mode).
      max_tokens ~2000. Check finish_reason === "stop" (a "length" cut-off means failure -> fallback).

@@ -140,12 +140,13 @@ function quotedValues(text) {
 function literalProblems(text, candidate) {
   const outside = String(text).replace(/"(?:\\.|[^"\\])*"/gs, " ");
   const numbers = [...outside.matchAll(/-?\d+/g)].map((match) => match[0]);
-  const serialized = JSON.stringify(candidate);
+  const serialized = JSON.stringify(candidate.when);
   const problems = [];
   for (const token of numbers) {
     const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const windowMarker = new RegExp(`_${escaped}m(?![\\d])`);
     if (!new RegExp(`(?<![\\d])${escaped}(?![\\d])`).test(serialized)
-      && !serialized.includes(`${token}m`)) problems.push(`number ${token} is missing from the compiled conditions`);
+      && !windowMarker.test(serialized)) problems.push(`number ${token} is missing from the compiled conditions`);
   }
   const strings = new Set();
   const visit = (value) => {
@@ -153,7 +154,7 @@ function literalProblems(text, candidate) {
     else if (Array.isArray(value)) value.forEach(visit);
     else if (value && typeof value === "object") Object.values(value).forEach(visit);
   };
-  visit(candidate);
+  visit(candidate.when);
   for (const value of quotedValues(text)) {
     if (!strings.has(value)) problems.push(`quoted value ${JSON.stringify(value)} was not preserved exactly`);
   }

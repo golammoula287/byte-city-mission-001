@@ -1,5 +1,9 @@
 "use strict";
 
+// These tests exercise the provider (Groq) path, so parser-first is switched off here.
+// Parser-first and the token budget are tested in test/compiler-budget.test.js.
+process.env.COMPILER_PARSER_FIRST = "0";
+
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { validateCompiledRule, validCondition } = require("../src/compiler/check");

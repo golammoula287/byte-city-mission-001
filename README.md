@@ -39,7 +39,8 @@ npm start                         # http://localhost:3000 (PORT to change)
 npm test                                                     # 91 unit + integration tests, offline
 node test/replay.js docs/spec/night0.json                    # replay a night against localhost
 node test/replay.js test/nights/T-01-ledger-verdicts-freeze.json --base https://<render-url>
-$env:COMPILER_BENCHMARK='1'; node test/compiler/run.js       # reads GROQ_API_KEY and GROQ_MODEL from .env
+COMPILER_BENCHMARK=1 node test/compiler/run.js             # live accuracy benchmark (reads GROQ_* from .env)
+# PowerShell: $env:COMPILER_BENCHMARK='1'; node test/compiler/run.js
 ```
 
 `test/replay.js` sends deliveries the way the grader does: sequential waves one by one, out-of-order waves concurrently in
@@ -89,12 +90,18 @@ exactly once; a FRAUD verdict on a transfer marks its payee as confirmed fraud.
 
 ### Rule compilation (the AI part)
 
-Every rule text goes through two independent paths at once: a **deterministic parser** for the desk's published
-conventions, and **one batched Groq LLM call per ruleset** for all uncached rules. Each candidate must pass a strict
+Every rule text first goes to a **deterministic parser** for the desk's published conventions. Its result is used
+directly only when it is structurally valid **and** every number, quoted value, enum word (RTGS, INTERNAL, ELDERLY, …)
+and structural phrase ("either", "it is not the case that", "is one of", …) of the text is reflected in it. Only the
+rules it cannot vouch for go to **one batched Groq LLM call per ruleset**. Each candidate must pass a strict
 structural check (`compiler/check.js`: known keywords only, operator and value types, outcome vocabulary) and a literal
 check (every number and quoted value in the text must appear in the compiled condition). Outcome words (decision, reason,
 freeze, stop) are always re-checked deterministically. When both paths agree the result is accepted; when they disagree
 the validated LLM condition is preferred. Model output is data only: nothing is executed.
+
+Free-tier budget: Groq's free tier allows about 8,000 tokens per minute, so the compiler uses a compact prompt generated
+from the engine's own keyword table, low reasoning effort, and a token-budget gate that reads Groq's rate-limit headers
+and skips a call that cannot fit (the parser result is used instead) rather than spending a request on a 429.
 
 Reliability: the compile starts the moment a ruleset arrives (even while it waits behind a gap) and has a hard 6.5 s
 budget inside the 8 s request limit. At most 4 provider calls run at once, HTTP 429 opens a circuit breaker, and only
@@ -154,6 +161,7 @@ docs/PLAN.md, docs/CONTRACTS.md, docs/members/   team plan, module contracts and
 - [Node.js](https://nodejs.org/) and its built-in modules (`node:http`, `node:test`, `fetch`)
 - [Groq API](https://console.groq.com/) for LLM inference (model `openai/gpt-oss-120b`), called with Node's built-in `fetch`;
   `groq-sdk` is declared in `package.json` but not used at runtime
+- [dotenv](https://www.npmjs.com/package/dotenv) to load a local `.env` file during development
 - [Render](https://render.com/) for hosting
 - The problem pack in `docs/spec/` belongs to RUET CSE Fest 2K27 and is included for reference
 

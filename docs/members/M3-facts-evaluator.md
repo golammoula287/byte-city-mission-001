@@ -44,7 +44,7 @@ GIT RULES (strict):
   To get teammates' merged work: `git fetch origin && git merge origin/main`.
 - Run `git config core.hooksPath .githooks` once.
 - NEVER add "Co-Authored-By", "Generated with ...", or any AI attribution to commits or PR text.
-- Small commits, imperative messages, push often. Open your PR to main early.
+- Small commits, imperative messages, push often. By 19:40 open or update your PR with whatever passes your own tests (first early integration, docs/PLAN.md timeline); after that, small PRs often.
 
 1. src/keywords.js: the keyword table as DATA, so facts.js is data-driven:
    - EVENT_FIELDS: the exact event.* keywords of the table (event.type, event.amount, event.account_id, event.customer.id,
@@ -72,7 +72,9 @@ GIT RULES (strict):
 2. src/facts.js
    getFact(night, event, keyword) -> value or undefined (undefined = missing). computeFacts(night, event, keywords) ->
    object with every requested keyword, missing written as null.
-   - event.*: only keywords in EVENT_FIELDS; dotted path into the current event; absent or null -> missing; "" is present.
+   - event.*: only keywords in EVENT_FIELDS; dotted path into the current event, using Object.hasOwn at every step (never
+     follow inherited keys such as "__proto__" or "constructor"); absent or null -> missing; "" is present; an object or
+     array value is not comparable (every op except is_missing is false).
    - account.balance: night.balance.get(event.account_id) (the available balance just before this event); money-out events only.
    - txn.hour: Number(event.ts.slice(11,13)) (ts is always +06:00 = Dhaka clock); money-out only.
    - txn.geo_is_home: event.geo === event.customer.home_geo; only money-out events that carry geo (TRANSFER, MFS_CASHOUT).
@@ -92,6 +94,9 @@ GIT RULES (strict):
      * mins_since: Math.floor((t - latest.tsMs)/60000) from the latest qualifying earlier event; missing if none.
      * last_value: the field of the latest qualifying earlier event; missing if none or if that event lacks the field (null/absent).
    - Never compute anything not in the table; unknown keywords (e.g. "undefined.risk_score") are missing.
+   - facts.js and evaluator.js are READ-ONLY: they never modify night or event (M2 owns all state changes).
+   - Numbers: JS numbers are exact up to 2^53 (Number.MAX_SAFE_INTEGER). Amounts and thresholds are whole Taka, far below that;
+     use plain numbers and Math.floor, and document this assumption in a comment.
 
 3. src/evaluator.js
    - evalCondition(cond, get): leaf {fact, op, value}; v = get(fact); MISSING (undefined or null) -> false for every op

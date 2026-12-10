@@ -128,6 +128,40 @@ test("three uncached rules use one batch request and a missing item falls back p
   }
 });
 
+test("five uncached rules compile in one fast provider batch", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  let calls = 0;
+  llm.compileBatch = async (items) => {
+    calls += 1;
+    return { ok: true, candidate: { rules: items.map((item) => {
+      const fixture = cases.find((entry) => entry.text === item.text);
+      return { id: item.id, ...fixture.expected };
+    }) } };
+  };
+  try {
+    const selected = cases.slice(7, 12);
+    const raw = {
+      version: "five-rule-batch",
+      default: { decision: "APPROVE", reason: "NONE" },
+      rules: selected.map((item, index) => ({ id: `five-${index}`, priority: index + 1, enabled: true, text: item.text }))
+    };
+    const started = performance.now();
+    const compiled = await compiler.compileRuleset(raw);
+    const elapsed = performance.now() - started;
+    assert.ok(compiled);
+    assert.equal(calls, 1);
+    assert.ok(elapsed < 6000, `five-rule batch took ${elapsed.toFixed(1)} ms`);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
 test("provider concurrency is capped at four simultaneous ruleset batches", async () => {
   const original = llm.compileBatch;
   const priorKey = process.env.GROQ_API_KEY;
@@ -357,11 +391,45 @@ test("debug compilation reports each real source and duration without a second i
   let calls = 0;
   llm.compileBatch = async (items) => { calls += 1; return { ok: true, candidate: { rules: items.map((item) => ({ id: item.id, ...cases[7].expected })) } }; };
   try {
-    const debug = await compiler.compileDebug(ruleset(cases[7].text, "debug"));
+    const debug = await compiler.compileDebug(ruleset(`${cases[7].text} `, "debug"));
     assert.ok(debug.compiled);
     assert.equal(debug.perRule[0].id, "debug");
-    assert.ok(["agreed", "fallback", "llm"].includes(debug.perRule[0].source));
+    assert.ok(["cache", "agreed", "fallback", "llm"].includes(debug.perRule[0].source));
     assert.equal(calls, 1);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("successful rule cache evicts oldest entries at the configured cap", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  delete process.env.GROQ_API_KEY;
+  delete process.env.GROQ_MODEL;
+  const firstText = "If the transfer amount is at least 8000000 Taka, hold it for the analysts as mule activity and keep checking the rest.";
+  const rules = Array.from({ length: 2001 }, (_, index) => ({
+    id: `cache-${String(index).padStart(4, "0")}`,
+    priority: index,
+    enabled: true,
+    text: index === 0 ? firstText : `If the transfer amount is at least ${8000000 + index} Taka, hold it for the analysts as mule activity and keep checking the rest.`
+  }));
+  let calls = 0;
+  llm.compileBatch = async (items) => {
+    calls += 1;
+    return { ok: true, candidate: { rules: items.map((item) => ({ id: item.id, ...fallback.compileRule(item.text) })) } };
+  };
+  try {
+    const large = await compiler.compileRuleset({ version: "cache-fill", default: { decision: "APPROVE", reason: "NONE" }, rules });
+    assert.equal(large.rules.length, 2001);
+    assert.equal(calls, 0);
+    process.env.GROQ_API_KEY = "offline-test-key";
+    process.env.GROQ_MODEL = "offline-test-model";
+    const retried = await compiler.compileRuleset(ruleset(firstText, "after-cache-eviction"));
+    assert.ok(retried);
+    assert.equal(calls, 1, "the oldest successful entry should have been evicted");
   } finally {
     llm.compileBatch = original;
     if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;

@@ -10,7 +10,7 @@
 | Time | Task |
 |---|---|
 | 19:00 – 19:15 | `test/compiler/cases.json`: 30+ rule texts in the desk's style with the exact expected compiled JSON (do this first; it's your yardstick) |
-| 19:15 – 19:55 | `llm.js` (Groq API, one call per enabled rule, in parallel), `check.js` (structural validation), `index.js` (memoize, sort, timeout, fallback) |
+| 19:15 – 19:55 | `llm.js` (Groq API, one batch call per ruleset), `check.js` (structural validation), `index.js` (memoize, sort, timeout, fallback) |
 | 19:55 – 20:15 | `test/compiler/run.js`: compile all cases, diff against expected, print accuracy and latency. Iterate on the prompt. |
 | 20:15 – 20:45 | Integration with the leader; `fallback.js` outcome extractor + the most common condition phrasings |
 | 20:45 – 21:05 | **P1:** A1 live path (parser + one LLM call), offline disagreement report, A2 circuit breaker + concurrency cap + stats |

@@ -1,65 +1,169 @@
-# Byte City · Night Watch (RUET CSE Fest 2K27 AI Hackathon, Mission 01)
+# Night Watch: real-time fraud rule engine
 
-A real-time bank fraud rule engine. It receives every event of a simulated banking night on `POST /decide`, keeps per-night
-state (balances, holds, freezes, history), compiles the risk desk's spoken-English rules into exact rules, and returns one
-correct decision per event, even when events arrive late, twice, out of order or not at all.
+**Byte City AI Hackathon · RUET CSE Fest 2K27 · Mission 01**
 
-> **Team members: start here →** [`docs/PLAN.md`](docs/PLAN.md), then [`docs/ANALYSIS.md`](docs/ANALYSIS.md) (problem analysis + decision log), then [`docs/CONTRACTS.md`](docs/CONTRACTS.md),
-> then your own file in [`docs/members/`](docs/members/). The problem pack is in [`docs/spec/`](docs/spec/).
-> Before your first commit, run `git config core.hooksPath .githooks`. Push only to your own branch.
+Night Watch is Byte City Bank's real-time rule engine. The grader streams every event of a simulated banking night to
+`POST /decide`. For each event the service:
 
-## Endpoints
+1. puts it back in its place in the night (events arrive late, twice, out of order, or never);
+2. keeps the night's state: balances, holds, freezes, analyst verdicts and the full event history;
+3. turns the risk desk's **spoken-English fraud rules** into exact rules (they can be replaced mid-night) and evaluates them;
+4. returns the one correct decision synchronously.
 
-- `GET /health` → `200 {"status":"ok"}`
-- `POST /decide` → one event in, one decision out (see `docs/spec/problem_statement.txt` §5–§8)
+**Live service:** `https://<render-url>` *(filled in after the final deploy)*
 
-## Tech stack
+| Method | Path | Answer |
+|---|---|---|
+| `GET` | `/health` | `200 {"status":"ok"}` (never depends on the LLM provider) |
+| `POST` | `/decide` | one event in, one decision out (Problem Statement §5–§8) |
 
-- Node.js ≥ 18 (CommonJS, built-in `node:http`, `node:test`)
-- Rule compilation: Groq API (`groq-sdk`, model set by `GROQ_MODEL`) with a deterministic fallback parser
-- State: in memory, one object per session; a single instance
-- Hosting: Render
-
-## Run locally
+## Quick start
 
 ```bash
-npm install
-cp .env.example .env        # put GROQ_API_KEY and GROQ_MODEL in .env (never commit it)
-npm start                   # http://localhost:3000, PORT to change
+npm ci
+cp .env.example .env              # fill GROQ_API_KEY and GROQ_MODEL (never commit .env)
+export $(grep -v '^#' .env | xargs)
+npm start                         # http://localhost:3000 (PORT to change)
 ```
 
-## Test
+| Variable | Required | Meaning |
+|---|---|---|
+| `GROQ_API_KEY` | for LLM compilation | Groq API key. Without it the deterministic parser compiles alone. |
+| `GROQ_MODEL` | for LLM compilation | Groq model id used to translate rule texts |
+| `PORT` | no | HTTP port, default 3000 |
+| `COMPILER_ADJUDICATE` | no | `1` enables one bounded adjudication call when parser and LLM disagree (off by default) |
+
+## Tests
 
 ```bash
-npm test                                                   # unit tests
-node test/replay.js docs/spec/night0.json                  # replay the practice night against localhost
-node test/replay.js docs/spec/night0.json --base https://<our-render-url>
+npm test                                                     # 91 unit + integration tests, offline
+node test/replay.js docs/spec/night0.json                    # replay a night against localhost
+node test/replay.js test/nights/T-01-ledger-verdicts-freeze.json --base https://<render-url>
+GROQ_API_KEY=... GROQ_MODEL=... node test/compiler/run.js    # live compiler accuracy and latency benchmark
 ```
+
+`test/replay.js` sends deliveries the way the grader does: sequential waves one by one, out-of-order waves concurrently in
+the wave's `order`. It compares the status and every graded field, and reports latency.
+
+**Independent expected answers.** The Night 0 answers come from the organizers. The nights in `test/nights/` were
+calculated **by hand from the specification**, never by running our service. `test/integration.test.js` replays all of
+them through the real engine, facts and evaluator with independently hand-translated rules. Current result: Night 0,
+T-01 and T-02 pass 35/35 deliveries over HTTP.
 
 ## Architecture
 
-See [`docs/PLAN.md` §3](docs/PLAN.md#3-architecture-one-nodejs-process-in-memory-state).
+One Node.js process (CommonJS, built-in `node:http`), state in memory, a single instance.
+
+```
+POST /decide
+  server.js     read body (1 MB limit) → JSON → validate.js (400 errors)
+  sessions.js   per-session sequencer: PENDING → PROCESSING → COMPLETED / SKIPPED
+                • out-of-order events wait for their turn; one engine call per session at a time
+                • duplicates share the original result (even while it is still running)
+                • changed payload → 409 PAYLOAD_MISMATCH; given-up seq → 409 STALE_SEQ
+                • one gap timer per gap (config.gap_timeout_ms) gives up every missing seq at once
+  engine.js     the bank pipeline (Statement §10.2) ─┬─ compiler/     English → exact rules (from arrival, 6.5 s budget)
+  ledger.js     balances, holds, capacity, freezes   ├─ facts.js      built-in facts and the 49 history features
+                                                      └─ evaluator.js  conditions, rule order, stop, combine()
+```
+
+| Module | Responsibility | Owner |
+|---|---|---|
+| `server.js`, `validate.js`, `canonical.js`, `sessions.js`, `test/replay.js` | HTTP, validation, ordering, idempotency, deployment | Golam |
+| `engine.js`, `ledger.js`, `test/nights/` | decision pipeline, ledger, verdicts, integration | Arif |
+| `keywords.js`, `facts.js`, `evaluator.js` | keyword table, facts and features, rule evaluation | Emon |
+| `compiler/` | spoken English → validated rule trees | Meherab |
+
+### How a money-out event is decided
+
+1. **Frozen account** → DECLINE `ACCOUNT_FROZEN`.
+2. **Funds** below the amount → DECLINE `INSUFFICIENT_FUNDS`.
+3. **Rules:** facts are computed from the history *before* this event; enabled rules run by priority (ties by id), and a
+   matching `stop` rule ends evaluation.
+4. **Hold capacity** per Dhaka clock hour: a HOLD over capacity becomes APPROVE `HOLD_CAPACITY_EXCEEDED`.
+5. **Freeze** when the final decision is DECLINE and a matched DECLINE rule says so.
+6. **Apply** the money effect.
+
+Money in is always credited, even into a frozen account. Analyst verdicts release (FRAUD) or capture (LEGIT) an open hold
+exactly once; a FRAUD verdict on a transfer marks its payee as confirmed fraud.
+
+### Rule compilation (the AI part)
+
+Every rule text goes through two independent paths at once: a **deterministic parser** for the desk's published
+conventions, and **one batched Groq LLM call per ruleset** for all uncached rules. Each candidate must pass a strict
+structural check (`compiler/check.js`: known keywords only, operator and value types, outcome vocabulary) and a literal
+check (every number and quoted value in the text must appear in the compiled condition). Outcome words (decision, reason,
+freeze, stop) are always re-checked deterministically. When both paths agree the result is accepted; when they disagree
+the validated LLM condition is preferred. Model output is data only: nothing is executed.
+
+Reliability: the compile starts the moment a ruleset arrives (even while it waits behind a gap) and has a hard 6.5 s
+budget inside the 8 s request limit. At most 4 provider calls run at once, HTTP 429 opens a circuit breaker, and only
+validated results are cached (capped at 2000 texts; failures are never cached). A rule that neither path can translate
+becomes a never-match rule instead of failing the whole ruleset (decision D12 below).
+
+### Correctness safeguards
+
+- **Atomic commit:** the engine computes the decision and a list of ledger operations first, then applies all state
+  changes in one synchronous block. A test throws mid-evaluation and checks that nothing changed.
+- **Ledger invariant** after every event, per account: available = opening + credits − debits − open holds.
+- **Exactly once:** each seq executes once; duplicates replay the stored response and never recompute it.
+- **Process safety:** uncaught errors are logged instead of killing the process (which would lose every in-memory night),
+  and sessions idle for 2 hours are swept so 48 hours of grading cannot exhaust memory.
+
+### Specification gaps and our decisions
+
+The organizers asked teams to resolve open points themselves. Every decision, with its evidence and confidence, is in
+[`docs/ANALYSIS.md` §7](docs/ANALYSIS.md). The main ones:
+
+- **Several rules match:** the most severe decision wins (DECLINE > HOLD > APPROVE); reason codes are the matched rules'
+  reasons in evaluation order, each once, with `NONE` only when nothing else is reported. Isolated in `combine()` in
+  `src/evaluator.js`.
+- **Duplicates:** compared on the canonical payload without `received_at` (network-dependent and used by no rule).
+- **Lost events:** one gap timeout per gap gives up all missing seqs at once, keeping every answer far under 8 s.
+- **Untranslatable rule (D12):** it becomes never-match, so the rest of a new ruleset still goes live (a 422 would keep the
+  old rules for the rest of the night).
+
+## Deployment
+
+Render web service from [`render.yaml`](render.yaml): Starter (always-on) plan, **exactly one instance** (state is in
+memory), `npm ci`, health check `/health`, and `GROQ_API_KEY` / `GROQ_MODEL` as secret environment variables. Auto-deploy
+is turned off after the final deploy, so the evaluated version never changes.
+
+## Repository layout
+
+```
+src/                 service code (see Architecture)
+test/                unit, integration and replay tests; test/nights/ has the hand-calculated nights
+docs/spec/           the official problem pack (statement, rule language, Night 0, rulebook)
+docs/ANALYSIS.md     problem analysis and decision log
+docs/PLAN.md, docs/CONTRACTS.md, docs/members/   team plan, module contracts and per-member plans
+.githooks/           commit-msg hook (enable with: git config core.hooksPath .githooks)
+```
 
 ## Team
 
-| Role | Member |
+| Member | Role |
 |---|---|
-| M1: HTTP, validation, ordering, deploy | Golam Moula (`golammoula287`) |
-| M2: Engine, ledger, pipeline · **Team leader** | Arif (`arifshekhk8`) |
-| M3: Facts, features, evaluator | Emon (`Emon404mon`) |
-| M4: Rule compiler | Meherab (`meherabmehu`) |
+| Arif (`arifshekhk8`), team leader | engine, ledger, integration |
+| Golam Moula (`golammoula287`) | HTTP, validation, ordering, deployment |
+| Emon (`Emon404mon`) | facts, features, evaluator |
+| Meherab (`meherabmehu`) | rule compiler |
 
 ## Credits
 
-- [Node.js](https://nodejs.org/) runtime and built-in modules (`node:http`, `node:test`)
-- [Groq API](https://console.groq.com/) and [`groq-sdk`](https://www.npmjs.com/package/groq-sdk): LLM inference for rule compilation
+- [Node.js](https://nodejs.org/) and its built-in modules (`node:http`, `node:test`, `fetch`)
+- [Groq API](https://console.groq.com/) for LLM inference (model `<GROQ_MODEL>`), called with Node's built-in `fetch`;
+  `groq-sdk` is declared in `package.json` but not used at runtime
 - [Render](https://render.com/) for hosting
-- _add every other library, API or dataset you use here_
+- The problem pack in `docs/spec/` belongs to RUET CSE Fest 2K27 and is included for reference
 
 ## AI tools used
 
-Required by the contest rules. Every member lists the assistants they used:
+AI coding assistants were used, as the contest rules allow. Every member can explain the code.
 
-- Claude Code (Claude Opus 5.5) was used for planning and the task breakdown (`docs/`)
-- Groq API (model: _fill in the chosen GROQ_MODEL_) is used at runtime to compile the English rule texts
-- _members: add your tools here (e.g. Cursor, GitHub Copilot, ChatGPT)_
+- **Claude Code (Claude Opus 5.5):** specification analysis, the team plan and module contracts, review of every pull
+  request, and the engine/ledger module with its tests and hand-calculated test nights
+- **Groq-hosted LLM (`<GROQ_MODEL>`):** at runtime, translating the spoken rule texts (see Rule compilation)
+- Golam: *<tools used>*
+- Emon: *<tools used>*
+- Meherab: *<tools used>*

@@ -89,7 +89,7 @@ async processEvent(night, event) → { status, body }          // every later ev
 ### M2 → M4
 ```js
 // compiler/index.js
-async compileRuleset(raw) → CompiledRuleset | null   // null = could not compile → engine answers 422
+async compileRuleset(raw) → CompiledRuleset | null   // null = not a ruleset / internal failure → engine answers 422
 ```
 - Concurrent calls for the same ruleset share one in-flight promise (`JSON.stringify(raw)`); successful per-rule results are
   cached by rule text. **Failures, nulls and timeouts are never cached.** id/priority/enabled/default always come from the
@@ -99,7 +99,10 @@ async compileRuleset(raw) → CompiledRuleset | null   // null = could not compi
 - **M1 calls it early** (fire-and-forget) the moment a SESSION_START or RULES_UPDATE arrives, even if it is buffered behind a gap, so the LLM work overlaps the waiting. The engine later awaits the same memoized promise.
 - Must resolve within ~6.5 s of its **first** call (8 s HTTP limit; M1 calls it on arrival, so gap waiting is inside the budget).
   Live path: cache → deterministic parser for every rule + **one batched Groq call per ruleset** for the uncached rules →
-  per rule, the result that passes `check.js`; any enabled rule without one → `null`. Per-text cache capped at 2000 entries.
+  per rule, the result that passes `check.js`. An enabled rule that neither path can translate becomes a **never-match
+  rule** (`when: {any: []}`, outcome from the deterministic extractor) so the rest of the new ruleset still goes live
+  (ANALYSIS D12); such placeholders are never cached. `null` (→ 422) only when `raw` is not a usable ruleset or on an
+  unexpected internal failure. Per-text cache capped at 2000 entries.
 - Disabled rules need not be compiled (`when: null`).
 
 ### M2 → M3

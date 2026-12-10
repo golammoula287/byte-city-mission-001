@@ -46,14 +46,14 @@ Form: https://docs.google.com/forms/d/e/1FAIpQLSedM6xNr6XkC3lNcCoXlHx9XqOdeyBBOa
 
 | Role | Owns | Branch | Member |
 |---|---|---|---|
-| **M1: HTTP, validation, ordering, deploy** | `src/server.js`, `src/validate.js`, `src/sessions.js`, `src/canonical.js`, `test/replay.js`, Render | `m1-http` | _assign_ |
+| **M1: HTTP, validation, ordering, deploy** | `src/server.js`, `src/validate.js`, `src/sessions.js`, `src/canonical.js`, `test/replay.js`, Render | `m1-http` | **Golam Moula (`golammoula287`)**, also owns the Render account |
 | **M2: Engine, ledger, pipeline (integration owner)** | `src/engine.js`, `src/ledger.js`, `test/nights/*` | `m2-engine` | **Arif (`arifshekhk8`), team leader** |
-| **M3: Facts, features, evaluator** | `src/keywords.js`, `src/facts.js`, `src/evaluator.js` | `m3-facts` | _assign_ |
-| **M4: Rule compiler (English → rules)** | `src/compiler/*`, `test/compiler/*` | `m4-compiler` | _assign_ |
+| **M3: Facts, features, evaluator** | `src/keywords.js`, `src/facts.js`, `src/evaluator.js` | `m3-facts` | **Emon (`Emon404mon`)** |
+| **M4: Rule compiler (English → rules)** | `src/compiler/*`, `test/compiler/*` | `m4-compiler` | **Meherab (`meherabmehu`)** |
 
-Known members so far: **Arif (`arifshekhk8`), team leader**, and Golam Moula (`golammoula287`, repo owner). Fill in the other two.
+Members: **Arif (`arifshekhk8`), team leader, M2** · Golam Moula (`golammoula287`, repo owner, M1, Render) · Emon (`Emon404mon`, M3) · Meherab (`meherabmehu`, M4).
 
-**Leader (Arif):** the only person who merges into `main`. Reviews **every** PR line by line before merging (checklist in §7), submits the form, and owns the final deploy. Golam owns the repo settings (private now, public 22:00–22:05).
+**Leader (Arif):** the only person who merges into `main`. Reviews **every** PR line by line before merging (checklist in §7), submits the form, and owns the final deploy. Golam owns the repo settings (private now, public 22:00–22:05) and the Render account (deploys, env vars, auto-deploy off at 21:40).
 
 Each member has a plan plus a **master prompt** to paste into their AI tool: `docs/members/M1-http-ordering.md`, `M2-engine-ledger.md`, `M3-facts-evaluator.md`, `M4-rule-compiler.md`.
 

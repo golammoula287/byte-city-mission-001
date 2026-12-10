@@ -146,8 +146,10 @@ DESIGN
      operator phrase, named types, lists incl. empty, not over a group, is_missing, nested both/either, outcome first vs last,
      one sentence vs two, freeze, stop vs continue, an undefined mention, built-ins (balance, hour, geo is home, pct of monthly
      average, first seen days, confirmed fraud, minutes since beneficiary add) and feature window variants. Include R-1 and R-2.
-   - test/compiler/run.js: when run with `COMPILER_BENCHMARK=1`, compiles all fixtures in one real API batch (needs GROQ_API_KEY and GROQ_MODEL), prints mismatches as a JSON diff,
-     accuracy %, p50/p95 latency. Also runs the outcome extractor on every case.
+   - test/compiler/run.js: loads local `.env` and, when run with `COMPILER_BENCHMARK=1`, sends the curated fixtures,
+     Night 0 rules, hand-night rules, and ten fresh paraphrases in batches of up to five rules. It prints exact accuracy by source,
+     deterministic fallback accuracy, latency, and mismatches. Keep `.env` untracked; run from PowerShell with
+     `$env:COMPILER_BENCHMARK='1'; node test/compiler/run.js`.
    - test/compiler.test.js (node:test, NO network, fake LLM): check.js, the outcome extractor, sorting, in-flight sharing
      (two concurrent calls -> one compile), a 3-rule ruleset makes exactly ONE provider call, a batch reply missing one rule
      -> that rule falls back to the parser, the cache never exceeds its cap, a failure is NOT cached (second call compiles

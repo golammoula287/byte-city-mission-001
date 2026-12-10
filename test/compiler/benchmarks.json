@@ -1,0 +1,116 @@
+[
+  {
+    "source": "night0",
+    "id": "R-ATO-02-v1",
+    "text": "If the customer's SIM was swapped 60 minutes ago or less, and it's a transfer to a payee they have never paid before, and on top of both of those either the amount is 50000 Taka or more or the account has already sent 1 or more outgoing payments (transfers, MFS cash-outs, card payments or bill payments) in the 10 minutes before this one, then decline it as an account takeover, freeze the account, and don't check any further rules.",
+    "expected": {"when":{"all":[{"fact":"f.mins_since_sim_swap","op":"lte","value":60},{"fact":"counterparty.is_new","op":"eq","value":true},{"any":[{"fact":"event.amount","op":"gte","value":50000},{"fact":"f.out_count_10m","op":"gte","value":1}]}]},"then":{"decision":"DECLINE","reason":"ACCOUNT_TAKEOVER","freeze":true},"stop":true}
+  },
+  {
+    "source": "night0",
+    "id": "R-ATO-02-v2",
+    "text": "Decline it as an account takeover and freeze the account when three things come together: the customer's latest SIM swap was 60 minutes ago or less, it's a transfer to a payee this customer has never paid before, and either the amount is at least 50000 Taka or this account already made at least 1 outgoing payment (a transfer, MFS cash-out, card payment or bill payment) in the 10 minutes before this one. Once that matches, don't check any further rules.",
+    "expected": {"when":{"all":[{"fact":"f.mins_since_sim_swap","op":"lte","value":60},{"fact":"counterparty.is_new","op":"eq","value":true},{"any":[{"fact":"event.amount","op":"gte","value":50000},{"fact":"f.out_count_10m","op":"gte","value":1}]}]},"then":{"decision":"DECLINE","reason":"ACCOUNT_TAKEOVER","freeze":true},"stop":true}
+  },
+  {
+    "source": "night0",
+    "id": "R-ATO-03",
+    "text": "If the customer has failed to log in 2 or more times in the 45 minutes before this event, and their SIM was swapped 60 minutes ago or less, hold it for the analysts as an account takeover, and keep checking the rest.",
+    "expected": {"when":{"all":[{"fact":"f.failed_logins_45m","op":"gte","value":2},{"fact":"f.mins_since_sim_swap","op":"lte","value":60}]},"then":{"decision":"HOLD","reason":"ACCOUNT_TAKEOVER","freeze":false},"stop":false}
+  },
+  {
+    "source": "test-night",
+    "id": "T-01-R-MULE-01",
+    "text": "If both it's a transfer sent over the INTERNAL rail and the amount is 20000 Taka or more, hold it for the analysts as mule activity, and keep checking the rest.",
+    "expected": {"when":{"all":[{"fact":"event.type","op":"eq","value":"TRANSFER"},{"fact":"event.rail","op":"eq","value":"INTERNAL"},{"fact":"event.amount","op":"gte","value":20000}]},"then":{"decision":"HOLD","reason":"MULE_ACTIVITY","freeze":false},"stop":false}
+  },
+  {
+    "source": "test-night",
+    "id": "T-01-R-CASH-02",
+    "text": "Decline it as mule activity and freeze the account when this account has made 2 or more MFS cash-outs in the 10 minutes before this one. Don't check any further rules.",
+    "expected": {"when":{"fact":"f.cashouts_10m","op":"gte","value":2},"then":{"decision":"DECLINE","reason":"MULE_ACTIVITY","freeze":true},"stop":true}
+  },
+  {
+    "source": "test-night",
+    "id": "T-02-R-ATO-10",
+    "text": "If the customer has failed to log in 2 or more times in the 30 minutes before this event, hold it for the analysts as an account takeover, and keep checking the rest.",
+    "expected": {"when":{"fact":"f.failed_logins_30m","op":"gte","value":2},"then":{"decision":"HOLD","reason":"ACCOUNT_TAKEOVER","freeze":false},"stop":false}
+  },
+  {
+    "source": "test-night",
+    "id": "T-02-R-SE-20",
+    "text": "Decline it as a social engineering scam when both it's a transfer to a payee they have never paid before and the amount is more than 40000 Taka, and keep checking the rest.",
+    "expected": {"when":{"all":[{"fact":"counterparty.is_new","op":"eq","value":true},{"fact":"event.amount","op":"gt","value":40000}]},"then":{"decision":"DECLINE","reason":"SOCIAL_ENGINEERING_SCAM","freeze":false},"stop":false}
+  },
+  {
+    "source": "test-night",
+    "id": "T-02-R-OK-05",
+    "text": "If the amount is less than 500 Taka, approve it with no fraud reason and don't check any further rules.",
+    "expected": {"when":{"fact":"event.amount","op":"lt","value":500},"then":{"decision":"APPROVE","reason":"NONE","freeze":false},"stop":true}
+  },
+  {
+    "source": "test-night",
+    "id": "T-02-R-CARD-30",
+    "text": "Hold it for the analysts as card testing when the same card has already made 1 or more card payments in the 30 minutes before this one, and keep checking the rest.",
+    "expected": {"when":{"fact":"f.card_30m","op":"gte","value":1},"then":{"decision":"HOLD","reason":"CARD_TESTING","freeze":false},"stop":false}
+  },
+  {
+    "source": "fresh-paraphrase",
+    "id": "fresh-01",
+    "text": "When this transfer uses the NPSB rail and reaches 45000 Taka or above, hold it for the analysts as mule activity and keep checking the rest.",
+    "expected": {"when":{"all":[{"fact":"event.type","op":"eq","value":"TRANSFER"},{"fact":"event.rail","op":"eq","value":"NPSB"},{"fact":"event.amount","op":"gte","value":45000}]},"then":{"decision":"HOLD","reason":"MULE_ACTIVITY","freeze":false},"stop":false}
+  },
+  {
+    "source": "fresh-paraphrase",
+    "id": "fresh-02",
+    "text": "Decline this payment as a social engineering scam and keep checking the rest when the payee has never received a payment from this customer and the amount exceeds 40000 Taka.",
+    "expected": {"when":{"all":[{"fact":"counterparty.is_new","op":"eq","value":true},{"fact":"event.amount","op":"gt","value":40000}]},"then":{"decision":"DECLINE","reason":"SOCIAL_ENGINEERING_SCAM","freeze":false},"stop":false}
+  },
+  {
+    "source": "fresh-paraphrase",
+    "id": "fresh-03",
+    "text": "If this same card was used for at least 4 card purchases during the previous 15 minutes, hold it for the analysts as card testing and keep checking the rest.",
+    "expected": {"when":{"fact":"f.card_txn_15m","op":"gte","value":4},"then":{"decision":"HOLD","reason":"CARD_TESTING","freeze":false},"stop":false}
+  },
+  {
+    "source": "fresh-paraphrase",
+    "id": "fresh-04",
+    "text": "If the transfer memo is exactly \"  Rent—Bonus  \", hold it for the analysts as mule activity and keep checking the rest.",
+    "expected": {"when":{"fact":"event.memo","op":"eq","value":"  Rent—Bonus  "},"then":{"decision":"HOLD","reason":"MULE_ACTIVITY","freeze":false},"stop":false}
+  },
+  {
+    "source": "fresh-paraphrase",
+    "id": "fresh-05",
+    "text": "When the merchant country is absent or null, decline it as card testing and don't check any further rules.",
+    "expected": {"when":{"fact":"event.merchant.country","op":"is_missing","value":null},"then":{"decision":"DECLINE","reason":"CARD_TESTING","freeze":false},"stop":true}
+  },
+  {
+    "source": "fresh-paraphrase",
+    "id": "fresh-06",
+    "text": "If the transfer amount is below negative 250 Taka, decline it as card testing and keep checking the rest.",
+    "expected": {"when":{"fact":"event.amount","op":"lt","value":-250},"then":{"decision":"DECLINE","reason":"CARD_TESTING","freeze":false},"stop":false}
+  },
+  {
+    "source": "fresh-paraphrase",
+    "id": "fresh-07",
+    "text": "It is not the case that either the transfer rail is \"RTGS\" or this is a new payee; hold it for the analysts as account takeover and keep checking the rest.",
+    "expected": {"when":{"not":{"any":[{"fact":"event.rail","op":"eq","value":"RTGS"},{"fact":"counterparty.is_new","op":"eq","value":true}]}},"then":{"decision":"HOLD","reason":"ACCOUNT_TAKEOVER","freeze":false},"stop":false}
+  },
+  {
+    "source": "fresh-paraphrase",
+    "id": "fresh-08",
+    "text": "If the device reputation score is at least 80, hold it for the analysts as mule activity and keep checking the rest.",
+    "expected": {"when":{"fact":"undefined.device_reputation","op":"gte","value":80},"then":{"decision":"HOLD","reason":"MULE_ACTIVITY","freeze":false},"stop":false}
+  },
+  {
+    "source": "fresh-paraphrase",
+    "id": "fresh-09",
+    "text": "Decline it as mule activity when all money leaving this account in the prior 90 minutes totals more than 100000 Taka, and keep checking the rest.",
+    "expected": {"when":{"fact":"f.out_sum_90m","op":"gt","value":100000},"then":{"decision":"DECLINE","reason":"MULE_ACTIVITY","freeze":false},"stop":false}
+  },
+  {
+    "source": "fresh-paraphrase",
+    "id": "fresh-10",
+    "text": "If both the amount is at most 6000 Taka and the available account balance is greater than 20000 Taka, hold it for the analysts as a dormant reactivation and keep checking the rest.",
+    "expected": {"when":{"all":[{"fact":"event.amount","op":"lte","value":6000},{"fact":"account.balance","op":"gt","value":20000}]},"then":{"decision":"HOLD","reason":"DORMANT_REACTIVATION","freeze":false},"stop":false}
+  }
+]

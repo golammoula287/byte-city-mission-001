@@ -1,5 +1,9 @@
 "use strict";
 
+// These tests exercise the provider (Groq) path, so parser-first is switched off here.
+// Parser-first and the token budget are tested in test/compiler-budget.test.js.
+process.env.COMPILER_PARSER_FIRST = "0";
+
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { validateCompiledRule, validCondition } = require("../src/compiler/check");
@@ -7,6 +11,7 @@ const fallback = require("../src/compiler/fallback");
 const llm = require("../src/compiler/llm");
 const compiler = require("../src/compiler");
 const cases = require("./compiler/cases.json");
+const benchmarks = require("./compiler/benchmarks.json");
 
 const valid = {
   when: { fact: "event.amount", op: "gte", value: 100 },
@@ -61,6 +66,22 @@ test("R-1 and both R-2 rules translate to the official structures", () => {
   assert.deepEqual(fallback.compileRule(cases[37].text), cases[37].expected);
   assert.deepEqual(fallback.compileRule(cases[38].text), cases[38].expected);
   assert.deepEqual(fallback.compileRule(cases[39].text), cases[39].expected);
+});
+
+test("live benchmark includes Night 0, hand-night, and ten unseen paraphrases", () => {
+  const groups = benchmarks.reduce((output, sample) => {
+    (output[sample.source] ||= []).push(sample);
+    return output;
+  }, {});
+  assert.equal(groups.night0.length, 3);
+  assert.equal(groups["test-night"].length, 6);
+  assert.equal(groups["fresh-paraphrase"].length, 10);
+  for (const sample of benchmarks) {
+    assert.equal(validateCompiledRule(sample.expected), true, sample.id);
+    if (sample.source === "fresh-paraphrase") {
+      assert.equal(cases.some(({ text }) => text === sample.text), false, `${sample.id} must be new to the curated fixture set`);
+    }
+  }
 });
 
 test("compileRuleset sorts by priority and code-point ID and preserves disabled rules", async () => {
@@ -274,6 +295,65 @@ test("quoted values must be present in conditions even when they match an outcom
     const compiled = await compiler.compileRuleset(ruleset(text, "literal-outcome-collision"));
     assert.equal(calls, 2);
     assert.deepEqual(compiled.rules[0].when, expected.when);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("age-band ranges keep both endpoints without inventing a negative number", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  const text = "If the customer is aged 18-25, hold it for the analysts as an account takeover and keep checking the rest.";
+  const expected = {
+    when: { fact: "event.customer.age_band", op: "eq", value: "18-25" },
+    then: { decision: "HOLD", reason: "ACCOUNT_TAKEOVER", freeze: false },
+    stop: false
+  };
+  let calls = 0;
+  llm.compileBatch = async (items) => {
+    calls += 1;
+    return { ok: true, candidate: { rules: [{ id: items[0].id, ...expected }] } };
+  };
+  try {
+    const compiled = await compiler.compileRuleset(ruleset(text, "age-range"));
+    assert.equal(calls, 1, "a range separator must not trigger a literal retry");
+    assert.deepEqual(compiled.rules[0].when, expected.when);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("a literal-rejected LLM answer is retained when the deterministic parser cannot translate", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  const text = 'If the dormant interval is described as "BRIEF SPELL", hold it for the analysts as mule activity and keep checking the rest.';
+  const candidate = {
+    when: { fact: "undefined.dormant_interval", op: "eq", value: "SHORT SPELL" },
+    then: { decision: "HOLD", reason: "MULE_ACTIVITY", freeze: false },
+    stop: false
+  };
+  assert.equal(fallback.compileRule(text), null);
+  let calls = 0;
+  llm.compileBatch = async (items, options = {}) => {
+    calls += 1;
+    if (calls === 2) assert.ok(options.retryIssues);
+    return { ok: true, candidate: { rules: [{ id: items[0].id, ...candidate }] } };
+  };
+  try {
+    const debug = await compiler.compileDebug(ruleset(text, "undefined-window-retained"));
+    assert.equal(calls, 2, "retry the literal check once");
+    assert.deepEqual(debug.compiled.rules[0].when, candidate.when);
+    assert.equal(debug.perRule[0].source, "llm");
   } finally {
     llm.compileBatch = original;
     if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;

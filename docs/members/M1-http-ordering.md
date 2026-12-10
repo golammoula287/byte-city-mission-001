@@ -46,7 +46,7 @@ GIT RULES (strict):
   To get teammates' merged work: `git fetch origin && git merge origin/main`.
 - Run `git config core.hooksPath .githooks` once.
 - NEVER add "Co-Authored-By", "Generated with ...", or any AI attribution to commit messages or PR text.
-- Small commits with imperative messages. Push often. Open a PR to main early.
+- Small commits with imperative messages. Push often. By 19:40 open or update your PR with whatever passes your own tests (first early integration, docs/PLAN.md timeline); after that, small PRs often.
 
 TASKS
 1. Phase 0 (on branch m1-http, first 10 minutes): create stubs for every file in CONTRACTS §1 exporting the agreed names; create
@@ -93,57 +93,116 @@ TASKS
 3. src/canonical.js: canonical(obj) = JSON with keys sorted recursively and the top-level received_at removed. Two deliveries
    are "the same payload" iff canonical strings are equal.
 
-4. src/sessions.js: per session_id record:
-   { night, nextSeq, gapTimeoutMs, done: Map<seq,{canon,status,body}>, pending: Map<seq,{canon,event,waiters[]}>,
-     givenUp: Set<seq>, gapTimer, busy (promise chain) }
-   Handling a validated event with seq s:
-   a. s in done: same canon -> return the stored {status, body} unchanged (even a stored 422); different -> 409 PAYLOAD_MISMATCH.
-   b. s in pending: same canon -> wait for that seq's result and return it; different -> 409 PAYLOAD_MISMATCH.
-   c. s in givenUp (or s < nextSeq and not in done) -> 409 STALE_SEQ.
-   d. otherwise add to pending, and if it is SESSION_START or RULES_UPDATE, immediately call
-      compiler.compileRuleset(rules) without awaiting it (it is memoized, so the engine's later call reuses the work). Then pump().
-   pump(): while pending has nextSeq: take it, run engine (startNight for seq 1 SESSION_START, else processEvent) STRICTLY one
-   at a time (await), store {canon,status,body} in done, resolve its waiters, nextSeq++, clearTimeout(gapTimer).
-   If after that pending is non-empty (a later seq is waiting) and no gap timer is running: start
-   setTimeout(gapTimeoutMs = config.gap_timeout_ms, default 1500). ONE timer per gap (ANALYSIS D4): when it fires, give up
-   EVERY missing seq from nextSeq up to (lowest buffered seq - 1): add each to givenUp, set nextSeq = lowest buffered seq,
-   gapTimer = null, pump(). A later new gap gets a fresh full timer. A late copy of a given-up seq arrives >= 4 s later
-   -> STALE_SEQ.
-   The SESSION_START creates the record (nextSeq=1). The grader sends SESSION_START alone and waits for its ACK.
-   SESSION_START for an existing session_id: same canon -> duplicate; different -> 409 PAYLOAD_MISMATCH.
-   Sessions are fully isolated. Several sessions run at the same time, so never share state between them.
-   Delete a session 30 minutes after its SESSION_END was processed (memory hygiene).
-   Wrap engine calls in try/catch: on an unexpected exception log it and answer 200 with the plain ACK body, so one bug never
-   kills the server or the night. Add process.on("uncaughtException"/"unhandledRejection") loggers so the process never exits.
+4. src/sessions.js: a non-blocking, per-session sequencer. Every seq is in exactly ONE state:
+   PENDING (admitted, waiting for its turn) -> PROCESSING (engine running) -> COMPLETED (answer stored),
+   or SKIPPED (given up by the gap timer). Nothing else.
+   Per session_id record:
+     { config, night, gapTimeoutMs, nextSeq,
+       slots: Map<seq, { state, canon, event, status, body, done: Promise, resolve }>,
+       running: false,              // re-entrancy guard: at most ONE engine call per session at any time
+       gapTimer: null }             // { handle, forSeq } or null
+   ADMISSION of a validated event with seq s (never blocks other requests; only this request awaits):
+     slot = slots.get(s)
+     - slot COMPLETED: same canon -> return the stored {status, body} unchanged (even a stored 422, even after a
+       RULES_UPDATE; never recompute); different canon -> 409 PAYLOAD_MISMATCH.
+     - slot PENDING or PROCESSING: same canon -> `return await slot.done` (the duplicate SHARES the original execution;
+       it must never be processed a second time); different canon -> 409 PAYLOAD_MISMATCH.
+     - slot SKIPPED, or no slot and s < nextSeq -> 409 STALE_SEQ.
+     - no slot: create a PENDING slot with a deferred promise. If it is SESSION_START or RULES_UPDATE, call
+       compiler.compileRuleset(rules) now without awaiting (wrap in .catch so it can never become an unhandled rejection;
+       it is memoized, the engine's later call shares it). Then schedule(); return await slot.done.
+     Duplicates never call schedule() and never touch the gap timer.
+   SCHEDULER (pseudocode, implement exactly):
+     async function schedule(r) {
+       if (r.running) return;                       // someone is already executing; they will pick up new work
+       r.running = true;
+       try {
+         while (r.slots.get(r.nextSeq)?.state === "PENDING") {
+           cancelGapTimer(r);                       // never time out a seq that is about to run / running
+           const slot = r.slots.get(r.nextSeq);
+           slot.state = "PROCESSING";
+           const res = await runEngine(r, slot.event);   // runEngine never throws (see below)
+           Object.assign(slot, { state: "COMPLETED", status: res.status, body: res.body, event: null });
+           slot.resolve(res);
+           r.nextSeq += 1;
+         }
+       } finally { r.running = false; }
+       armGapTimerIfNeeded(r);
+     }
+     function armGapTimerIfNeeded(r) {             // a gap = some PENDING seq > nextSeq while nextSeq has no slot
+       if (r.gapTimer || r.running || r.slots.has(r.nextSeq)) return;
+       if (![...pendingSeqs(r)].some(q => q > r.nextSeq)) return;
+       const forSeq = r.nextSeq;
+       r.gapTimer = { forSeq, handle: setTimeout(() => onGapTimeout(r, forSeq), r.gapTimeoutMs) };
+     }
+     function onGapTimeout(r, forSeq) {
+       r.gapTimer = null;
+       if (r.running || r.nextSeq !== forSeq || r.slots.has(forSeq)) { schedule(r); return; }  // stale timer: recheck
+       const low = Math.min(...[...pendingSeqs(r)].filter(q => q > r.nextSeq));
+       if (!Number.isFinite(low)) return;           // nothing waiting any more
+       for (let k = r.nextSeq; k < low; k++) r.slots.set(k, { state: "SKIPPED" });   // ANALYSIS D4: whole gap at once
+       r.nextSeq = low;
+       schedule(r);
+     }
+   (pendingSeqs(r) = the seqs whose slot state is "PENDING".)
+   Timer rules: the timer starts when a later seq is waiting and nextSeq is missing; it stops when processing starts;
+   it is never armed while an event is PROCESSING (e.g. a slow RULES_UPDATE compile); duplicates never reset it; it uses
+   config.gap_timeout_ms (setTimeout, never event ts / received_at). A late copy of a SKIPPED seq (>= 4 s later) -> STALE_SEQ.
+   runEngine(r, event): seq 1 SESSION_START -> engine.startNight(event) (store night on the record), else
+   engine.processEvent(r.night, event). Wrap in try/catch: on an unexpected exception log it (no secrets) and return
+   {status:200, body: plain ACK}. M2 guarantees no half-applied state (CONTRACTS section 7). Add
+   process.on("uncaughtException"/"unhandledRejection") loggers so the process never exits.
+   The record is created when a valid SESSION_START is admitted (nextSeq = 1, config stored, so UNKNOWN_ACCOUNT checks work
+   immediately). SESSION_START again for an existing session_id: same canon -> duplicate; different -> 409 PAYLOAD_MISMATCH.
+   Sessions are fully isolated and run concurrently. Delete a record 30 minutes after its SESSION_END completed.
+   Use Map/Set for all state keyed by grader strings (never plain objects), and Object.hasOwn when reading JSON fields
+   (validate.js too), so keys like "__proto__" are harmless.
 
 5. src/server.js: POST /decide reads the body (limit 1 MB), JSON.parse failure -> 400 {"error":"MALFORMED_JSON"},
    then validateEvent, then sessions. Always reply with Content-Type application/json. Any other route -> 404 JSON.
    Every request must answer within 8 s (gap waits are <= 1.5 s, compile <= 6.5 s).
 
 6. test/replay.js: `node test/replay.js <night.json> [--base http://localhost:3000]`. Read the file (format in Statement §14 and
-   docs/spec/night0.json). Replace session_id with a fresh unique id per run (same for every event of that run). Send deliveries
-   in file order: consecutive deliveries with wave "seq" one at a time awaiting each response; a group of consecutive deliveries
-   with wave "ooo" (same block) concurrently with ~30 ms stagger in file order. Compare status, and for 200 bodies compare
+   docs/spec/night0.json). Replace session_id with a fresh unique id per run (same for every event of that run).
+   Walk the deliveries in file order:
+   - wave "seq": send one request and await its response before the next.
+   - a run of consecutive deliveries with wave "ooo" and the same block: this is an out-of-order wave. The FILE lists them in
+     seq order (Night 0: 3 then 4) but the wave's `order` in the top-level `waves` array says how the grader sends them
+     (Night 0: [4, 3]). Match the k-th ooo run to the k-th entry of waves with kind "ooo". Fire the requests in `order`
+     (do NOT await one before sending the next), ~30 ms apart, then await all of them. A seq in `order` with no delivery
+     in the file was dropped: skip it. A delivery listed twice is a duplicate: send both.
+   - any other wave kind: send that run concurrently in file order.
+   Expected answers always come from the file or from hand calculation, never from our own service. Compare status, and for 200 bodies compare
    decision, reason_codes, matched_rules, actions, balance_after (only if present in expected), and each key of facts
    separately; for errors compare the error code. Ignore explanation. Print each mismatch (seq, field, expected, got),
    then a summary "N/M checks passed", and the max response latency.
 
-7. Tests (node:test) with a fake engine: duplicates (same response, even after a RULES_UPDATE), out-of-order wave [4,3],
-   a lost seq given up after gap_timeout_ms then its late copy -> STALE_SEQ, PAYLOAD_MISMATCH, every 400 code,
-   two sessions interleaved, 30 concurrent requests in one session processed strictly in seq order.
+7. Tests (node:test) with a fake engine (make its processEvent async with a delay, to expose races):
+   - duplicates while PENDING, while PROCESSING (fake engine sleeps 300 ms) and after COMPLETED: one engine call only,
+     identical answers; duplicate after a RULES_UPDATE; duplicate of a stored 422
+   - out-of-order 1,2,4,3,5 and the Night 0 wave [4,3]
+   - one lost seq: given up after gap_timeout_ms, its late copy -> STALE_SEQ
+   - two and three consecutive lost seqs: ONE timeout (~1.5 s), not 3 or 4.5 s
+   - a slow seq (fake engine sleeps 3 s) with later seqs waiting: NOT skipped by the gap timer
+   - an invalid (400) event, then a valid event with the same seq: the valid one is processed normally
+   - PAYLOAD_MISMATCH against PENDING and against COMPLETED slots
+   - every 400 code; two sessions interleaved; 30 concurrent requests in one session processed strictly in seq order
 
-8. Deploy on Render (Web Service, Node, build "npm install", start "npm start", health check path /health, env
-   GROQ_API_KEY and GROQ_MODEL, instance count 1). Prefer the always-on Starter plan; on the free plan set up UptimeRobot to ping
-   /health every 5 minutes. After the final deploy at 21:40, turn OFF auto-deploy.
+8. Deploy on Render (Web Service, Node, build "npm ci", start "npm start", health check path /health, env
+   GROQ_API_KEY and GROQ_MODEL, instance count 1). Commit package-lock.json so versions are pinned. /health never calls Groq.
+   Use the always-on paid Starter plan: a sleeping free instance fails the 8 s limit, and a monitoring ping is not an uptime
+   guarantee. Do NOT set DEBUG_TOKEN on Render (debug routes stay 404 in the graded deployment). In-memory state is lost if the
+   instance restarts, so nothing may crash it. After the final deploy at 21:40, turn OFF auto-deploy.
 
 ADVANCED (only after tasks 1-8 pass; they must NEVER change a /decide answer). See docs/PLAN.md section 9:
-A3 (P1) test/chaos.js: `node test/chaos.js --base URL --nights 20 --concurrency 10`. Build nights from docs/spec/night0.json and
+A3 (P1) test/chaos.js: `node test/chaos.js --base URL --nights 20 --concurrency 10 --seed 42` (seeded random, reproducible). Build nights from docs/spec/night0.json and
    test/nights/*.json, give each a unique session_id, run many at once; randomly duplicate deliveries (same body), shuffle
    events inside ooo waves, add 30-request bursts. Check every answer equals the expected body, every duplicate equals the
    first answer, and print p50/p95/p99/max latency. Nothing may exceed 8 s.
-A7 (P2) GET /metrics -> JSON {uptimeSec, requests:{total, byType, byStatus}, latencyMs:{p50,p95,p99,max}, sessionsActive,
+A7 (P2) GET /metrics (bounded memory, never blocks /decide) -> JSON {uptimeSec, requests:{total, byType, byStatus}, latencyMs:{p50,p95,p99,max}, sessionsActive,
    compiler: compiler.getStats()}. Keep a small ring buffer of latencies, O(1) per request.
-A6 (P2) /debug routes: only if process.env.DEBUG_TOKEN is set AND header x-debug-token matches, otherwise 404.
+A6 (P2, local demo only) /debug routes: only if process.env.DEBUG_TOKEN is set AND header x-debug-token matches, otherwise
+   404. DEBUG_TOKEN is never set on Render.
    GET /debug/sessions/:id -> engine.snapshot(sessions.getNight(id)); POST /debug/compile (body = a ruleset) ->
    compiler.compileDebug(body). Read-only; never touch session state.
 

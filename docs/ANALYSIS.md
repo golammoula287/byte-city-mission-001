@@ -43,8 +43,10 @@ reasoned answer for every gap in the spec. **Everyone implements §7 exactly.**
    - Same seq + different payload → 409 PAYLOAD_MISMATCH.
    - A seq the night already moved past without it → 409 STALE_SEQ. Late copies arrive ≥ 4 s after their slot was given up.
    - Out-of-order wave: stagger ≤ 100 ms. Lost events: give up after `config.gap_timeout_ms` (1500 ms).
-3. The engine sees each valid, new event **exactly once, strictly in seq order, one at a time**. That ordering alone solves
-   the rush-hour races, because Node.js is single-threaded and we serialize per session.
+3. The engine sees each valid, new event **exactly once, strictly in seq order, one at a time**. That solves the rush-hour
+   races, but only together with the rules in CONTRACTS §7: a `running` guard per session, duplicates that share the
+   original's result while PENDING/PROCESSING, and atomic commits. Single-threaded Node alone is not enough, because every
+   `await` lets other requests run.
 4. Every response is synchronous and within 8 s, including events held back behind a gap and including rule compilation.
 
 ## 3. Decision pipeline (what M2 must implement; statement §10)
@@ -71,6 +73,8 @@ money effect. FRAUD on any processed TRANSFER marks its payee `confirmed_fraud` 
 - `contains_any`: NFC + lower-case both sides, substring; `[]` false; `""` matches any present string.
 - `in []` false, `not_in []` true (when the fact is present). `all []` true, `any []` false.
 - Anything not in the keyword table reads as missing, including windows the table doesn't define (e.g. `f.out_count_45m`).
+- Numbers "may exceed 32 bits": JS numbers are exact up to 2^53, far above any Taka amount, so plain numbers are safe.
+  This is our documented assumption.
 
 ## 5. Facts and features (M3): traps found while reading the table
 
@@ -127,9 +131,12 @@ D1 and D2 live in exactly one function, `combine()` in `src/evaluator.js`, so a 
 
 | Risk | Impact | Cover |
 |---|---|---|
-| Free Render instance sleeps; wake-up ≈ 30–60 s > 8 s | every request of a night fails | always-on instance, or UptimeRobot pinging `/health` every 5 min (Golam) |
+| Free Render instance sleeps; wake-up ≈ 30–60 s > 8 s | every request of a night fails | paid always-on instance (Golam); a monitoring ping is not an uptime guarantee |
 | Instance restarts (crash/OOM) during the 48 h | in-flight nights lose state | never crash (catch-all, input limits), small memory, clean up ended sessions |
-| Groq rate limit (requests/tokens per minute) during parallel grading | rules fall back → accuracy drops | cache by rule text, compact prompt, **several keys rotated on 429**, deterministic parser (Meherab) |
-| LLM mistranslation | silent wrong decisions and facts | ensemble: deterministic parser + LLM must agree; disagreement → adjudication call; 40+ test cases (Meherab) |
+| Groq rate limit (requests/tokens per minute) during parallel grading | rules fall back → accuracy drops | one key within the provider's terms, validated-only cache by rule text, compact prompt, concurrency cap, circuit breaker on 429, deterministic parser; paid tier if limits are too low (Meherab) |
+| LLM mistranslation | silent wrong decisions and facts | deterministic parser + one Groq call, agreement check, deterministic outcome check; offline disagreement report; 30+ test cases (Meherab) |
+| A failed or timed-out compile gets cached | every later night with that ruleset → 422 | never cache failures; only validated results (Meherab) |
+| A duplicate arrives while its seq is still PROCESSING | processed twice → double debit | explicit seq states; duplicates await the original (Golam) |
+| Gap timer fires while a slow RULES_UPDATE compiles | a valid seq is skipped | no gap timer while PROCESSING; stale-timer recheck (Golam) |
 | Slow compile on RULES_UPDATE | following events time out | compile starts the moment the ruleset arrives (even buffered), hard 6.5 s deadline, fallback |
 | Someone redeploys after 22:00 | score = 0 | auto-deploy OFF at 21:40; nobody pushes after 21:40 |

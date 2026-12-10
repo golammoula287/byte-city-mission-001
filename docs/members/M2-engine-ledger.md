@@ -42,7 +42,8 @@ GIT RULES (strict):
 - Work ONLY on branch m2-engine: `git fetch origin && git switch -c m2-engine origin/main`. Push ONLY to m2-engine
   (`git push -u origin m2-engine`). NEVER push your own code straight to main; it goes in through a Pull Request like
   everyone else's. To get teammates' merged work: `git fetch origin && git merge origin/main`.
-- As the leader you are the only one who merges Pull Requests into main (on GitHub).
+- As the leader you are the only one who merges Pull Requests into main (on GitHub). At 19:40 merge everyone's first PRs and
+  run the first end-to-end Night 0 on main; after that merge small PRs as they come (incremental integration).
 - Run `git config core.hooksPath .githooks` once.
 - NEVER add "Co-Authored-By", "Generated with ...", or any AI attribution to commits or PR text.
 - When merging PRs on GitHub use "Create a merge commit" or "Rebase and merge", never "Squash and merge".
@@ -58,14 +59,22 @@ startNight(event)  // SESSION_START
   rules; every later event that reaches the rule engine gets defaultOutcome. Otherwise ACK.
 - Append the event to history.
 
+ATOMIC COMMIT RULE (CONTRACTS section 7): in startNight/processEvent every `await` (only the compile) happens BEFORE the first
+state change. Then: (1) compute everything (facts, evaluation, capacity, freeze, new balances) WITHOUT touching night;
+(2) apply all mutations together in one synchronous block (balances, holds, holdsUsed, frozen, confirmedFraud, ruleset,
+history, decisions); (3) return. No await, no callback and nothing that can throw between the first and last mutation, so
+an exception can never leave a half-applied debit. facts.js and evaluator.js only READ night; only engine.js/ledger.js write.
+
 processEvent(night, event), called strictly in seq order, once per seq:
 - RULES_UPDATE: compiled = await compileRuleset(event.rules). Success -> night.ruleset = compiled, night.defaultOutcome =
   event.rules.default, ACK. Failure -> keep the previous ruleset AND default, answer 422 {"error":"COMPILATION_FAILED"}.
 - SESSION_END, LOGIN, SIM_SWAP, DEVICE_CHANGE, PASSWORD_RESET, BENEFICIARY_ADD -> plain ACK:
   {"decision":"ACK","reason_codes":["NONE"],"matched_rules":[],"actions":[]}
 - ANALYST_VERDICT (plain ACK always). Look up night.decisions.get(event.ref_seq):
-  * if it exists, its decision was HOLD and the hold is still open: FRAUD -> release (balance += amount, hold closed);
-    LEGIT -> capture (hold closed, money stays debited; if it was an INTERNAL transfer credit the receiving A- account now).
+  * hold states: OPEN -> RELEASED (FRAUD) or OPEN -> CAPTURED (LEGIT); a hold leaves OPEN at most once.
+  * if it exists, its decision was HOLD and the hold is OPEN: FRAUD -> RELEASED (balance += amount);
+    LEGIT -> CAPTURED (money stays debited; if it was an INTERNAL transfer credit the receiving A- account now, even if
+    that account is frozen). A second verdict on a RELEASED/CAPTURED hold does nothing.
   * any other case (not a HOLD, already resolved, never processed, given up, a future seq, not a money event) -> no money effect.
   * FRAUD on a referenced event of type TRANSFER (whatever we decided) -> confirmedFraud.add(that event's counterparty.account_id).
     A repeated verdict changes nothing more.
@@ -84,7 +93,7 @@ processEvent(night, event), called strictly in seq order, once per seq:
   6. Freeze: if the FINAL decision is DECLINE and any matched rule has then.decision DECLINE and then.freeze true ->
      actions [{"type":"FREEZE","account_id": event.account_id}] and freeze the account for the rest of the night. Else actions [].
   7. Apply: APPROVE -> debit (INTERNAL: also credit counterparty.account_id immediately). HOLD -> reserve (debit the available
-     balance, store holds[seq] = {accountId, amount, toAccount: INTERNAL ? counterparty.account_id : null, open:true},
+     balance, store holds[seq] = {accountId, amount, toAccount: INTERNAL ? counterparty.account_id : null, state:"OPEN"},
      holdsUsed[hour]++). DECLINE -> nothing. balance_after = available balance of event.account_id after this.
   Steps 5-7 always follow step 4. The default decision can itself be HOLD or DECLINE: capacity and freeze rules still apply
   (no matched rule means no freeze).
@@ -98,7 +107,10 @@ processEvent(night, event), called strictly in seq order, once per seq:
 TESTS: test/engine.test.js with node:test (Night 0 sequence gives the exact expected body of seq 6: HOLD, ["ACCOUNT_TAKEOVER"],
 ["R-ATO-03"], balance_after 65000), plus one test per mechanic: insufficient funds, frozen account declines but credits still land,
 freeze action, capacity exceeded within one hour and fresh capacity next hour, FRAUD release, LEGIT capture with INTERNAL credit,
-verdict on non-HOLD (no effect), confirmed_fraud set after FRAUD on a TRANSFER, failed SESSION_START compile -> default.
+verdict on non-HOLD (no effect), repeated verdict (no second effect), INTERNAL approve credits receiver at once and INTERNAL
+hold credits receiver only after LEGIT, capacity across midnight (23:xx vs 00:xx on the next date are different hours),
+confirmed_fraud set after FRAUD on a TRANSFER, failed SESSION_START compile -> default, failed RULES_UPDATE keeps the old rules,
+and an exception thrown by a fake evaluator leaves balances untouched.
 
 NIGHTS: write 3-4 files in test/nights/ in the exact format of docs/spec/night0.json (deliveries with event, wave, status, body).
 Compute every expected body BY HAND from the spec, with simple rules written in the desk's English style (Rule Language §1.7).

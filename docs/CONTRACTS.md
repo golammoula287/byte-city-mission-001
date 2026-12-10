@@ -98,7 +98,8 @@ async compileRuleset(raw) → CompiledRuleset | null   // null = could not compi
   never change a result already returned.
 - **M1 calls it early** (fire-and-forget) the moment a SESSION_START or RULES_UPDATE arrives, even if it is buffered behind a gap, so the LLM work overlaps the waiting. The engine later awaits the same memoized promise.
 - Must resolve within ~6.5 s of its **first** call (8 s HTTP limit; M1 calls it on arrival, so gap waiting is inside the budget).
-  Live path per rule: cache → deterministic parser + one Groq call → the result that passes `check.js`; none → `null`.
+  Live path: cache → deterministic parser for every rule + **one batched Groq call per ruleset** for the uncached rules →
+  per rule, the result that passes `check.js`; any enabled rule without one → `null`. Per-text cache capped at 2000 entries.
 - Disabled rules need not be compiled (`when: null`).
 
 ### M2 → M3

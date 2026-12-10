@@ -138,5 +138,6 @@ D1 and D2 live in exactly one function, `combine()` in `src/evaluator.js`, so a 
 | A failed or timed-out compile gets cached | every later night with that ruleset → 422 | never cache failures; only validated results (Meherab) |
 | A duplicate arrives while its seq is still PROCESSING | processed twice → double debit | explicit seq states; duplicates await the original (Golam) |
 | Gap timer fires while a slow RULES_UPDATE compiles | a valid seq is skipped | no gap timer while PROCESSING; stale-timer recheck (Golam) |
-| Slow compile on RULES_UPDATE | following events time out | compile starts the moment the ruleset arrives (even buffered), hard 6.5 s deadline, fallback |
+| Slow compile on RULES_UPDATE | following events time out | compile starts the moment the ruleset arrives (even buffered), one batched Groq call per ruleset, hard 6.5 s deadline, fallback |
+| Nights that never send SESSION_END | memory grows over 48 h | sessions idle for 2 h are deleted (Golam) |
 | Someone redeploys after 22:00 | score = 0 | auto-deploy OFF at 21:40; nobody pushes after 21:40 |

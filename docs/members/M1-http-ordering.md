@@ -1,5 +1,7 @@
 # M1: HTTP, Validation, Ordering, Deploy
 
+**Assigned to: Golam Moula (`golammoula287`)**, who also owns the Render account.
+
 **Branch:** `m1-http` · **Owns:** `src/server.js`, `src/validate.js`, `src/canonical.js`, `src/sessions.js`, `test/replay.js`, Render deployment
 **Scoring dimensions you carry:** Validation (7), Out-of-order handling (12), Idempotency (9), Isolation (6), Concurrency (12, shared with M2). That's **46 of 100 marks**.
 

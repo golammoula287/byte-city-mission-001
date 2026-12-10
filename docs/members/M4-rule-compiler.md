@@ -1,5 +1,7 @@
 # M4: Rule Compiler (spoken English → exact rules)
 
+**Assigned to: Meherab (`meherabmehu`)**
+
 **Branch:** `m4-compiler` · **Owns:** `src/compiler/*`, `test/compiler/*`, `test/compiler.test.js`
 **Scoring dimensions you carry:** none are graded directly, but every mistranslated rule costs marks in Rule engine (14), Facts (18) and Consequences (12) on every event it touches. A 422 is never the right answer.
 

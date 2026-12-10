@@ -44,10 +44,10 @@ See [`docs/PLAN.md` §3](docs/PLAN.md#3-architecture-one-nodejs-process-in-memor
 
 | Role | Member |
 |---|---|
-| M1: HTTP, validation, ordering, deploy | _tbd_ |
+| M1: HTTP, validation, ordering, deploy | Golam Moula (`golammoula287`) |
 | M2: Engine, ledger, pipeline · **Team leader** | Arif (`arifshekhk8`) |
-| M3: Facts, features, evaluator | _tbd_ |
-| M4: Rule compiler | _tbd_ |
+| M3: Facts, features, evaluator | Emon (`Emon404mon`) |
+| M4: Rule compiler | Meherab (`meherabmehu`) |
 
 ## Credits
 

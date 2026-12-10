@@ -1,5 +1,7 @@
 # M3: Facts, Features, Evaluator
 
+**Assigned to: Emon (`Emon404mon`)**
+
 **Branch:** `m3-facts` · **Owns:** `src/keywords.js`, `src/facts.js`, `src/evaluator.js`, `test/facts.test.js`, `test/evaluator.test.js`
 **Scoring dimensions you carry:** Facts & features (18, the biggest single dimension) and Rule engine (14, shared). Every value in `facts` is graded separately.
 

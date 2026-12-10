@@ -25,9 +25,13 @@ function ruleset(text, id = "r", extra = {}) {
 test("structural validator accepts official nodes and is_missing without value", () => {
   assert.equal(validateCompiledRule(valid), true);
   assert.equal(validateCompiledRule({ ...valid, when: { fact: "event.memo", op: "is_missing" } }), true);
+  assert.equal(validateCompiledRule({ ...valid, when: { fact: "event.memo", op: "is_missing", value: {} } }), false);
   assert.equal(validCondition({ all: [] }), true);
   assert.equal(validCondition({ any: [] }), true);
   assert.equal(validCondition({ fact: "undefined.failed_logins_10m", op: "gte", value: 2 }), true);
+  assert.equal(validCondition({ fact: "event.amount", op: "gte", value: 9007199254740991 }), true);
+  assert.equal(validCondition({ fact: "event.amount", op: "gte", value: 9007199254740992 }), false);
+  assert.equal(validCondition({ fact: "event.amount", op: "eq", value: 1.5 }), false);
 });
 
 test("structural validator rejects malformed operators, facts, depth, and illegal freeze", () => {

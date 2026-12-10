@@ -1,5 +1,7 @@
 "use strict";
 
+require("dotenv").config({ quiet: true });
+
 const http = require("node:http");
 const { validateEvent } = require("./validate");
 const sessions = require("./sessions");

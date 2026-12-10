@@ -39,7 +39,7 @@ npm start                         # http://localhost:3000 (PORT to change)
 npm test                                                     # 91 unit + integration tests, offline
 node test/replay.js docs/spec/night0.json                    # replay a night against localhost
 node test/replay.js test/nights/T-01-ledger-verdicts-freeze.json --base https://<render-url>
-GROQ_API_KEY=... GROQ_MODEL=... node test/compiler/run.js    # live compiler accuracy and latency benchmark
+$env:COMPILER_BENCHMARK='1'; node test/compiler/run.js       # reads GROQ_API_KEY and GROQ_MODEL from .env
 ```
 
 `test/replay.js` sends deliveries the way the grader does: sequential waves one by one, out-of-order waves concurrently in

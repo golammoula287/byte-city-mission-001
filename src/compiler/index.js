@@ -139,7 +139,8 @@ function quotedValues(text) {
 
 function literalProblems(text, candidate) {
   const outside = String(text).replace(/"(?:\\.|[^"\\])*"/gs, " ");
-  const numbers = [...outside.matchAll(/-?\d+/g)].map((match) => match[0]);
+  // A hyphen between digits is a range separator (e.g. age 18-25), not a minus sign.
+  const numbers = [...outside.matchAll(/(?<![\d])-?\d+/g)].map((match) => match[0]);
   const serialized = JSON.stringify(candidate.when);
   const problems = [];
   for (const token of numbers) {
@@ -241,7 +242,11 @@ async function compileInternal(raw, deadline) {
       }
     }
   }
-  for (const index of literalRejected) remoteByIndex.delete(index);
+  for (const index of literalRejected) {
+    // Keep the valid LLM candidate if deterministic parsing cannot translate this rule.
+    // Otherwise prefer the local parse over an LLM answer that dropped a required literal.
+    if (locals[index] && validateCompiledRule(locals[index])) remoteByIndex.delete(index);
+  }
 
   const conflicts = [];
   if (process.env.COMPILER_ADJUDICATE === "1" && deadline - now() > ADJUDICATION_RESERVE_MS && Date.now() >= circuitUntil) {

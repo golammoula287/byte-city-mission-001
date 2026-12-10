@@ -81,7 +81,7 @@ server.js ── parse JSON ── validate.js (400 errors) ──► sessions.j
                                                        { status, body } stored under seq, sent back
 ```
 
-- **Language:** Node.js ≥ 18, CommonJS (`require`), like the existing boilerplate. Keep using plain `node:http`. The only runtime dependency is `@anthropic-ai/sdk` (M4).
+- **Language:** Node.js ≥ 18, CommonJS (`require`), like the existing boilerplate. Keep using plain `node:http`. The only runtime dependency is `groq-sdk` (M4), for the Groq API.
 - **State:** in memory, one object per session. **A single Render instance only.** Never scale above 1, or sessions would split across instances.
 - **Concurrency:** Node runs on one thread. `sessions.js` handles a session's events one at a time, in seq order, through a promise chain. That makes rush-hour races impossible: 30 parallel requests on one account are handled one by one in seq order.
 - **Tests:** `node --test` (built-in). Each member writes `test/<module>.test.js`. `test/replay.js` replays whole night files.
@@ -104,7 +104,7 @@ server.js ── parse JSON ── validate.js (400 errors) ──► sessions.j
 - [ ] README: setup, stack, architecture, **AI tools used** (a contest rule), team
 - [ ] Render auto-deploy **turned OFF** after the final deploy, so a stray push can't redeploy after 22:00
 - [ ] Render: a paid "Starter" always-on instance, or a free one kept awake by UptimeRobot pinging `/health` every 5 min. A free instance that has fallen asleep takes ~30–60 s to wake, which is longer than the 8 s request limit.
-- [ ] `ANTHROPIC_API_KEY` is set in Render environment variables, **never committed**
+- [ ] `GROQ_API_KEY` and `GROQ_MODEL` are set in Render environment variables, **never committed**
 
 ## 6. Contest rules that affect our code (from `docs/spec/rulebook.txt` and the Discord announcement)
 

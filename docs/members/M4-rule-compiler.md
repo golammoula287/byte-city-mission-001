@@ -10,7 +10,7 @@
 | Time | Task |
 |---|---|
 | 18:55 – 19:10 | `test/compiler/cases.json`: 25+ rule texts in the desk's style with the exact expected compiled JSON (do this first; it's your yardstick) |
-| 19:10 – 19:50 | `llm.js` (Claude API, one call per enabled rule, in parallel), `check.js` (structural validation), `index.js` (memoize, sort, timeout, fallback) |
+| 19:10 – 19:50 | `llm.js` (Groq API, one call per enabled rule, in parallel), `check.js` (structural validation), `index.js` (memoize, sort, timeout, fallback) |
 | 19:50 – 20:15 | `test/compiler/run.js`: compile all cases, diff against expected, print accuracy and latency. Iterate on the prompt. |
 | 20:15 – 21:00 | `fallback.js`: deterministic parser for the most common phrasings (outcome words, boundaries, "both/either", the feature phrases) |
 | 21:00 – 21:40 | Integration support; harden against timeouts |
@@ -19,7 +19,7 @@
 - [ ] 100 % of `cases.json` compile exactly via the LLM path, and every case's outcome (`then` + `stop`) also via the deterministic extractor
 - [ ] Night 0 rulesets R-1 and R-2 compile exactly to Rule Language §1.7
 - [ ] A ruleset with 5 rules compiles in under 6 s; on API failure, it falls back without crashing
-- [ ] The API key is read from `process.env.ANTHROPIC_API_KEY` and never committed
+- [ ] The API key is read from `process.env.GROQ_API_KEY` and never committed; the chosen model is set by `GROQ_MODEL`
 
 ---
 
@@ -60,14 +60,22 @@ DESIGN
    - Outcome cross-check: extract then/stop deterministically from the text (see 4) and if the extractor is confident
      (exactly one decision verb, one reason phrase, one stop phrase) and the LLM disagrees, use the extractor's values.
 
-2. llm.js: official SDK "@anthropic-ai/sdk" (CommonJS require). Client: new Anthropic() reads ANTHROPIC_API_KEY;
-   set timeout ~5500 ms and maxRetries 0 for these calls (SDK retries would blow the 8 s budget).
-   - model: process.env.COMPILER_MODEL || "claude-opus-5-5". Use output_config: { effort: "low" } for speed.
-     Do NOT send temperature/top_p (rejected), do NOT send thinking:{type:"disabled"} or budget_tokens (rejected on this model).
-     Always check stop_reason before reading content (handle "refusal" and "max_tokens" as failure -> fallback).
-     Use max_tokens ~4000.
-   - Measure latency. If one rule takes more than ~4 s at p95, tell the leader. Switching model via COMPILER_MODEL is a team decision.
-   - System prompt (stable text, put it first and mark it with cache_control {type:"ephemeral"} so it is prompt-cached):
+2. llm.js: Groq API. Use the official npm package "groq-sdk" (CommonJS require), or plain fetch to Groq's
+   OpenAI-compatible endpoint POST https://api.groq.com/openai/v1/chat/completions with header
+   "Authorization: Bearer <GROQ_API_KEY>". Read the key from process.env.GROQ_API_KEY (never hard-code or commit it).
+   - Timeout ~5500 ms per call (AbortController or the SDK's timeout option) and NO automatic retries (they would blow
+     the 8 s budget). On timeout / HTTP error / 429 rate limit / bad JSON -> return null so index.js uses the fallback parser.
+   - model: process.env.GROQ_MODEL. Pick the strongest instruction-following model available in the Groq console
+     (a 70B+ class model). Test 2-3 models with test/compiler/run.js and keep the most accurate one that stays fast.
+     Tell the leader which model you chose (it goes in the README).
+   - temperature: 0 (same text -> same answer). response_format: { type: "json_object" } (JSON mode).
+     max_tokens ~2000. Check finish_reason === "stop" (a "length" cut-off means failure -> fallback).
+   - RATE LIMITS: Groq limits requests and tokens per minute per key, and during grading many nights run at once for 48 hours.
+     So: (1) cache by rule text (most texts repeat), (2) keep the system prompt compact (only what is needed: the
+     conventions + the keyword table in a short "keyword: meaning" form, not the whole PDF text), (3) treat 429 as a failure
+     -> fallback. Check the key's limits in the Groq console and tell the leader if they look too low for the grading.
+   - Measure latency. If one rule takes more than ~4 s at p95, tell the leader.
+   - System prompt (stable text):
      the rule language (conditions, operators, missing semantics), ALL of section 1.7 conventions, the FULL keyword table
      of section 2 (you can read docs/spec/rule_language.txt at startup and embed the relevant part), the compiled-rule JSON
      shape, and the R-1/R-2 example with its exact answer. Instructions to the model:
@@ -93,9 +101,7 @@ DESIGN
          reactivation" DORMANT_REACTIVATION, "with no fraud reason" NONE; "and freeze the account" -> freeze true (else false);
          "don't check any further rules" -> stop true, "keep checking the rest" -> stop false.
        * Memos and reason codes are context only: the text decides. Never add conditions that are not said.
-   - Parse: take the first {...} JSON in the reply, JSON.parse, then check.js.
-   - Optional: if the installed SDK supports it, use the server-side refusal fallback (beta "server-side-fallback-2026-07-01",
-     fallbacks: "default") on client.beta.messages.create. Skip it if it costs you time.
+   - Parse: JSON.parse the message content (take the first {...} block if there is extra text), then check.js.
 
 3. check.js: validate a compiled rule strictly: when is a condition tree (leaf {fact:string, op, value} | {all:[...]} |
    {any:[...]} | {not:cond}), depth <= 6; op in eq neq gt gte lt lte in not_in contains_any is_missing; gt..lte value is an
@@ -114,7 +120,7 @@ DESIGN
      operator phrase, named types, lists incl. empty, not over a group, is_missing, nested both/either, outcome first vs last,
      one sentence vs two, freeze, stop vs continue, an undefined mention, built-ins (balance, hour, geo is home, pct of monthly
      average, first seen days, confirmed fraud, minutes since beneficiary add) and feature window variants. Include R-1 and R-2.
-   - test/compiler/run.js: compiles every case through the real API (needs ANTHROPIC_API_KEY), prints mismatches as a JSON diff,
+   - test/compiler/run.js: compiles every case through the real API (needs GROQ_API_KEY and GROQ_MODEL), prints mismatches as a JSON diff,
      accuracy %, p50/p95 latency. Also runs the outcome extractor on every case.
    - test/compiler.test.js (node:test, NO network): check.js, the outcome extractor, sorting, memoization, timeout -> fallback.
 

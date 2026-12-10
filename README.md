@@ -16,7 +16,7 @@ correct decision per event, even when events arrive late, twice, out of order or
 ## Tech stack
 
 - Node.js ≥ 18 (CommonJS, built-in `node:http`, `node:test`)
-- Rule compilation: Claude API (`@anthropic-ai/sdk`) with a deterministic fallback parser
+- Rule compilation: Groq API (`groq-sdk`, model set by `GROQ_MODEL`) with a deterministic fallback parser
 - State: in memory, one object per session; a single instance
 - Hosting: Render
 
@@ -24,7 +24,7 @@ correct decision per event, even when events arrive late, twice, out of order or
 
 ```bash
 npm install
-cp .env.example .env        # put your ANTHROPIC_API_KEY in .env (never commit it)
+cp .env.example .env        # put GROQ_API_KEY and GROQ_MODEL in .env (never commit it)
 npm start                   # http://localhost:3000, PORT to change
 ```
 
@@ -52,7 +52,7 @@ See [`docs/PLAN.md` §3](docs/PLAN.md#3-architecture-one-nodejs-process-in-memor
 ## Credits
 
 - [Node.js](https://nodejs.org/) runtime and built-in modules (`node:http`, `node:test`)
-- [`@anthropic-ai/sdk`](https://github.com/anthropics/anthropic-sdk-typescript): official Claude API SDK
+- [Groq API](https://console.groq.com/) and [`groq-sdk`](https://www.npmjs.com/package/groq-sdk): LLM inference for rule compilation
 - [Render](https://render.com/) for hosting
 - _add every other library, API or dataset you use here_
 
@@ -61,5 +61,5 @@ See [`docs/PLAN.md` §3](docs/PLAN.md#3-architecture-one-nodejs-process-in-memor
 Required by the contest rules. Every member lists the assistants they used:
 
 - Claude Code (Claude Opus 5.5) was used for planning and the task breakdown (`docs/`)
-- Claude API (`claude-opus-5-5`) is used at runtime to compile the English rule texts
+- Groq API (model: _fill in the chosen GROQ_MODEL_) is used at runtime to compile the English rule texts
 - _members: add your tools here (e.g. Cursor, GitHub Copilot, ChatGPT)_

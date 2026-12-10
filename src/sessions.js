@@ -5,6 +5,7 @@ const engine = require("./engine");
 let compiler;
 try { compiler = require("./compiler"); } catch { compiler = null; }
 const records = new Map();
+const IDLE_TTL_MS = 2 * 60 * 60 * 1000;
 const own = (o, k) => Object.hasOwn(o, k);
 const error = (status, code) => ({ status, body: { error: code } });
 const ackFailure = () => error(500, "INTERNAL_ERROR");
@@ -18,6 +19,13 @@ function accountError(record, event) {
   return null;
 }
 function pendingSeqs(r) { return [...r.slots].filter(([, s]) => s.state === "PENDING").map(([q]) => q); }
+function sweepIdleSessions(now = Date.now()) {
+  for (const [id, r] of records) {
+    if (!r.running && pendingSeqs(r).length === 0 && now - r.lastActivityAt >= IDLE_TTL_MS) records.delete(id);
+  }
+}
+const sweepTimer = setInterval(sweepIdleSessions, 5 * 60 * 1000);
+sweepTimer.unref();
 function freezeBody(value) {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freezeBody(child);
@@ -65,12 +73,7 @@ async function schedule(r) {
       const res = await runEngine(r, slot.event);
       Object.assign(slot, { state: "COMPLETED", status: res.status, body: freezeBody(res.body), event: null });
       slot.resolve({ status: res.status, body: res.body });
-      const ended = slot.type === "SESSION_END";
       r.nextSeq += 1;
-      if (ended) {
-        const expected = r;
-        setTimeout(() => { if (records.get(r.id) === expected) records.delete(r.id); }, 30 * 60 * 1000).unref?.();
-      }
     }
   } finally { r.running = false; }
   armGapTimerIfNeeded(r);
@@ -86,7 +89,7 @@ async function handleEvent(event) {
   }
   if (!r) {
     if (event.seq !== 1) return error(400, "UNKNOWN_SESSION");
-    r = { id: event.session_id, config: event.config, night: null, gapTimeoutMs: event.config.gap_timeout_ms, nextSeq: 1, slots: new Map(), running: false, gapTimer: null };
+    r = { id: event.session_id, config: event.config, night: null, gapTimeoutMs: event.config.gap_timeout_ms, nextSeq: 1, slots: new Map(), running: false, gapTimer: null, lastActivityAt: Date.now() };
     records.set(event.session_id, r);
   }
   const canon = canonical(event);
@@ -94,10 +97,12 @@ async function handleEvent(event) {
   if (slot) {
     if (slot.state === "SKIPPED") return error(409, "STALE_SEQ");
     if (slot.canon !== canon) return error(409, "PAYLOAD_MISMATCH");
+    r.lastActivityAt = Date.now();
     if (slot.state === "COMPLETED") return { status: slot.status, body: slot.body };
     return await slot.done;
   }
   if (event.seq < r.nextSeq) return error(409, "STALE_SEQ");
+  r.lastActivityAt = Date.now();
   let resolve;
   const done = new Promise((res) => { resolve = res; });
   const newSlot = { state: "PENDING", canon, event, type: event.type, done, resolve };
@@ -112,4 +117,4 @@ async function handleEvent(event) {
 
 function getNight(sessionId) { return records.get(sessionId)?.night; }
 function getSession(sessionId) { return records.get(sessionId); }
-module.exports = { handleEvent, getNight, getSession, _records: records };
+module.exports = { handleEvent, getNight, getSession, sweepIdleSessions, _records: records };

@@ -57,6 +57,13 @@ const server = http.createServer(async (request, response) => {
   } finally { clearTimeout(deadlineTimer); }
 });
 
+process.on("uncaughtException", (error) => {
+  console.error("[process] uncaughtException:", error && error.name ? error.name : "unknown error");
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("[process] unhandledRejection:", reason instanceof Error ? reason.name : typeof reason);
+});
+
 server.requestTimeout = REQUEST_DEADLINE_MS;
 server.headersTimeout = 10000;
 if (require.main === module) server.listen(PORT, () => console.log(`Server listening on port ${PORT}`));

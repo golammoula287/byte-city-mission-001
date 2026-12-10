@@ -66,3 +66,16 @@ test("thirty concurrent arrivals run strictly in sequence", async (t) => {
   await Promise.all(Array.from({ length: 30 }, (_, i) => sessions.handleEvent(make(i + 2))));
   assert.deepEqual(calls, Array.from({ length: 30 }, (_, i) => i + 2));
 });
+test("idle sessions are retained until two hours, then swept", async (t) => {
+  const priorStart = engine.startNight, priorProcess = engine.processEvent;
+  t.after(() => { engine.startNight = priorStart; engine.processEvent = priorProcess; sessions._records.clear(); });
+  engine.startNight = async () => ({ night: {}, status: 200, body: { decision: "ACK" } });
+  await sessions.handleEvent(start());
+  const r = sessions.getSession("test-session");
+  const old = Date.now() - 2 * 60 * 60 * 1000 - 1;
+  r.lastActivityAt = old;
+  sessions.sweepIdleSessions(old + 2 * 60 * 60 * 1000 - 1);
+  assert.ok(sessions.getSession("test-session"));
+  sessions.sweepIdleSessions(old + 2 * 60 * 60 * 1000);
+  assert.equal(sessions.getSession("test-session"), undefined);
+});

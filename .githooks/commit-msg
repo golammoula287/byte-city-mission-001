@@ -4,11 +4,12 @@
 # Enable once per clone:  git config core.hooksPath .githooks
 msg_file="$1"
 tmp="${msg_file}.tmp.$$"
-grep -v -i -E '^[[:space:]]*co-authored-by:|generated with|🤖' "$msg_file" > "$tmp"
-if ! cmp -s "$msg_file" "$tmp"; then
+pattern='^[[:space:]]*co-authored-by:|generated with|🤖'
+if grep -q -i -E "$pattern" "$msg_file"; then
+  grep -v -i -E "$pattern" "$msg_file" > "$tmp"
+  mv "$tmp" "$msg_file"
   echo "commit-msg hook: removed AI attribution line(s) from the commit message." >&2
 fi
-mv "$tmp" "$msg_file"
 # Refuse an empty message after stripping.
 if ! grep -q -v -E '^[[:space:]]*(#|$)' "$msg_file"; then
   echo "commit-msg hook: commit message is empty." >&2

@@ -1,0 +1,15 @@
+{
+  "name": "byte-city-ai-preliminary-ruet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Basic Node.js boilerplate for the Byte-City-AI preliminary project.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

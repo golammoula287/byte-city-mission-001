@@ -9,10 +9,12 @@
 
 | Time | Task |
 |---|---|
-| 18:55 – 19:15 | `keywords.js`: the whole keyword table as data (event fields, built-ins, every feature with its parameters) |
-| 19:15 – 19:35 | `evaluator.js` + tests (operators, missing semantics, all/any/not, stop, ordering, `combine`, `factKeywords`) |
-| 19:35 – 20:15 | `facts.js` + tests: built-ins, then every feature (data-driven from `keywords.js`) |
-| 20:15 – 21:40 | Integration with M2, then fix any fact mismatches from the replays |
+| 19:10 – 19:30 | `keywords.js`: the whole keyword table as data (event fields, built-ins, every feature with its parameters) |
+| 19:30 – 19:50 | `evaluator.js` + tests (operators, missing semantics, all/any/not, stop, ordering, `combine`, `factKeywords`) |
+| 19:50 – 20:15 | `facts.js` + tests: built-ins, then every feature (data-driven from `keywords.js`) |
+| 20:15 – 20:45 | Integration with the leader; fix any fact mismatches from the Night 0 replay |
+| 20:45 – 21:05 | Write more feature tests from ANALYSIS §5 (every look-alike pair, every missing-key case) |
+| 21:05 – 21:30 | **P2:** A5 evaluation trace; read the other modules so you can explain them in a walkthrough |
 
 ## Done when
 - [ ] Every keyword in Rule Language §2 is implemented. Anything else reads as missing.
@@ -28,7 +30,7 @@ You are working in the repo "byte-city-mission-001", a Node.js (>=18, CommonJS, 
 "Night Watch" contest: a real-time bank fraud rule engine. A grader compares every response field by field, and every single
 value inside "facts" is graded separately. Exactness is everything. Code freeze 21:40 BST today.
 
-FIRST read, in full: docs/PLAN.md, docs/CONTRACTS.md, and ALL of docs/spec/rule_language.txt (especially 1.3-1.6 and the
+FIRST read, in full: docs/PLAN.md, docs/ANALYSIS.md (its decision log section 7 is BINDING), docs/CONTRACTS.md, and ALL of docs/spec/rule_language.txt (especially 1.3-1.6 and the
 keyword table in section 2), plus docs/spec/problem_statement.txt sections 7 and 10.4, and docs/spec/night0.json.
 Those documents are the source of truth. If anything below conflicts with them, they win.
 
@@ -114,6 +116,11 @@ TESTS (node:test): every operator incl. type mismatches and missing; nested not;
 every feature with window-edge cases (exactly W minutes back counts, W min + 1 s does not), includeCurrent vs not, missing key;
 built-ins incl. first_seen_days across a month boundary; and Night 0 seq 6: history = seq 1-5 events,
 expected facts {"f.mins_since_sim_swap":15,"counterparty.is_new":true,"f.out_count_10m":0,"f.failed_logins_45m":2}.
+
+ADVANCED (only after the core passes; must NEVER change a graded field). See docs/PLAN.md section 9 and CONTRACTS section 6:
+A5 (P2) evaluate() also returns trace: one entry per EVALUATED rule {id, matched, leaves:[{fact, op, value, actual, result}]}
+   (actual = value read, undefined -> null). Collect leaves while evaluating; do not evaluate twice. Rules after a matching
+   stop rule are not in the trace. M2 turns it into the explanation string.
 
 When done with a task, run `npm test`, commit, push to m3-facts, and summarise what changed and what is left.
 ```

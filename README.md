@@ -4,7 +4,7 @@ A real-time bank fraud rule engine. It receives every event of a simulated banki
 state (balances, holds, freezes, history), compiles the risk desk's spoken-English rules into exact rules, and returns one
 correct decision per event, even when events arrive late, twice, out of order or not at all.
 
-> **Team members: start here →** [`docs/PLAN.md`](docs/PLAN.md), then [`docs/CONTRACTS.md`](docs/CONTRACTS.md),
+> **Team members: start here →** [`docs/PLAN.md`](docs/PLAN.md), then [`docs/ANALYSIS.md`](docs/ANALYSIS.md) (problem analysis + decision log), then [`docs/CONTRACTS.md`](docs/CONTRACTS.md),
 > then your own file in [`docs/members/`](docs/members/). The problem pack is in [`docs/spec/`](docs/spec/).
 > Before your first commit, run `git config core.hooksPath .githooks`. Push only to your own branch.
 

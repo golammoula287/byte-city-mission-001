@@ -1,6 +1,7 @@
 # Night Watch — Master Plan (Team plan for Mission 01)
 
-Read this file first, then `docs/CONTRACTS.md`, then your own file in `docs/members/`.
+Read this file first, then **`docs/ANALYSIS.md`** (full problem analysis; its decision log §7 is binding), then
+`docs/CONTRACTS.md`, then your own file in `docs/members/`.
 The full problem is in `docs/spec/` (`problem_statement.txt`, `rule_language.txt`, `night0.json`, the contest `rulebook.txt`, plus the original PDFs).
 **The spec is the boss.** If this plan disagrees with the spec, the spec wins. Tell the team in the group chat.
 
@@ -19,7 +20,7 @@ The full problem is in `docs/spec/` (`problem_statement.txt`, `rule_language.txt
 - Commit small and often, with clear imperative messages such as "Add gap timeout to sequencer". The contest wants regular commits.
 
 ### Branch rule
-- **Every member pushes only to their own branch:** M1 → `m1-http`, M2 → `m2-engine`, M3 → `m3-facts`, M4 → `m4-compiler`.
+- **Every member pushes only to their own branch:** M1 → `m1-http`, M2 → `m2-engine`, M3 → `m3-facts`, M4 → `meherab-compiler`.
 - **Nobody pushes to `main` directly.** Code reaches `main` only through a Pull Request from your branch, and only the leader merges.
 - Start your branch from the latest `main`: `git fetch origin && git switch -c <your-branch> origin/main`.
 - To get teammates' merged work, run `git fetch origin && git merge origin/main` on your branch. Never force-push someone else's branch.
@@ -28,17 +29,21 @@ The full problem is in `docs/spec/` (`problem_statement.txt`, `rule_language.txt
 
 | Time | What | Who |
 |---|---|---|
-| 18:30 – 18:45 | Everyone reads `docs/spec/*` (at least Statement §5–§10 and Rule Language §1.4–§1.7) + this plan | all |
-| 18:45 – 18:55 | **Phase 0**: M1 pushes the skeleton (all files from CONTRACTS §1 as stubs that export the agreed functions) to `m1-http` and opens a PR. The leader merges it into `main` at once. Everyone then merges `origin/main` into their own branch. | M1 + Leader |
-| 18:55 – 20:15 | **Phase 1**: build your own module on your own branch, with unit tests. Push only to your branch, often. Open your PR to `main` early. | all |
-| 20:15 – 20:45 | **Phase 2**: merge all PRs into `main`, run `node test/replay.js docs/spec/night0.json` locally until it is 100 % | Leader + all |
-| 20:45 – 21:10 | **Phase 3**: deploy to Render, replay Night 0 against the live URL, run every member's extra test nights | M1 + M4 |
-| 21:10 – 21:40 | **Phase 4**: bug fixing from test results. README. Record the explanation video. | all |
-| **21:40** | **Code freeze.** Last merge, last deploy. Verify `/health` and the Night 0 replay on the live URL. | Leader |
-| 21:45 – 21:55 | Leader submits the Google Form: base URL, repo link, commit hash, video link | Leader |
+| 19:00 – 19:10 | Everyone reads `docs/ANALYSIS.md` + their own member file | all |
+| 19:00 – 19:10 | **Phase 0**: M1 pushes the skeleton (all files from CONTRACTS §1 as stubs that export the agreed functions) to `m1-http` and opens a PR. The leader merges it into `main` at once. Everyone then merges `origin/main` into their own branch. | M1 + Leader |
+| 19:10 – 20:15 | **Phase 1, core (P0)**: build your own module on your own branch, with unit tests. Push only to your branch, often. Open your PR to `main` early. | all |
+| 20:15 – 20:45 | **Phase 2, integration**: leader reviews and merges all PRs into `main`, runs `node test/replay.js docs/spec/night0.json` locally until it is 100 % | Leader + all |
+| 20:45 – 21:05 | **Phase 3**: deploy to Render, replay Night 0 + every `test/nights/*.json` against the live URL. In parallel: **P1 advanced features** (§9) | M1 deploys, all |
+| 21:05 – 21:30 | **Phase 4**: bug fixes first, then **P2 advanced features** (§9), README, record the video | all |
+| 21:30 | **Feature freeze**: only bug fixes after this | all |
+| **21:40** | **Code freeze.** Last merge, last deploy. Verify `/health` and the Night 0 replay on the live URL. Turn auto-deploy OFF. | Leader + Golam |
+| 21:45 – 21:55 | Leader submits the Google Form **as early as possible** (the tie-break includes the earlier submission): base URL, repo link, commit hash, video link | Leader |
 | 22:00 | Submissions lock. **No commits and no redeploys after this, or the score becomes zero.** | all |
 | 22:00 – 22:05 | Repo owner (Golam) makes the repo **public** | Golam |
-| until 14 Dec 22:00 | Keep the service up and unchanged. Watch the Render dashboard. | Leader |
+| until 14 Dec 22:00 | Keep the service up and unchanged. Watch the Render dashboard. | Leader + Golam |
+
+**Order of priority, always:** P0 core correctness → P1 (score and robustness) → P2 (demo and judges). Never start P1/P2
+while your P0 tests fail. An advanced feature must **never** change a graded response field.
 
 Form: https://docs.google.com/forms/d/e/1FAIpQLSedM6xNr6XkC3lNcCoXlHx9XqOdeyBBOaUbdXGGo4gqprLf5g/viewform
 
@@ -49,7 +54,7 @@ Form: https://docs.google.com/forms/d/e/1FAIpQLSedM6xNr6XkC3lNcCoXlHx9XqOdeyBBOa
 | **M1: HTTP, validation, ordering, deploy** | `src/server.js`, `src/validate.js`, `src/sessions.js`, `src/canonical.js`, `test/replay.js`, Render | `m1-http` | **Golam Moula (`golammoula287`)**, also owns the Render account |
 | **M2: Engine, ledger, pipeline (integration owner)** | `src/engine.js`, `src/ledger.js`, `test/nights/*` | `m2-engine` | **Arif (`arifshekhk8`), team leader** |
 | **M3: Facts, features, evaluator** | `src/keywords.js`, `src/facts.js`, `src/evaluator.js` | `m3-facts` | **Emon (`Emon404mon`)** |
-| **M4: Rule compiler (English → rules)** | `src/compiler/*`, `test/compiler/*` | `m4-compiler` | **Meherab (`meherabmehu`)** |
+| **M4: Rule compiler (English → rules)** | `src/compiler/*`, `test/compiler/*` | `meherab-compiler` | **Meherab (`meherabmehu`)** |
 
 Members: **Arif (`arifshekhk8`), team leader, M2** · Golam Moula (`golammoula287`, repo owner, M1, Render) · Emon (`Emon404mon`, M3) · Meherab (`meherabmehu`, M4).
 
@@ -86,13 +91,13 @@ server.js ── parse JSON ── validate.js (400 errors) ──► sessions.j
 - **Concurrency:** Node runs on one thread. `sessions.js` handles a session's events one at a time, in seq order, through a promise chain. That makes rush-hour races impossible: 30 parallel requests on one account are handled one by one in seq order.
 - **Tests:** `node --test` (built-in). Each member writes `test/<module>.test.js`. `test/replay.js` replays whole night files.
 
-## 4. Open questions for the organizers (leader: ask on Discord or email csefest@cse.ruet.ac.bd now)
+## 4. Gaps in the spec: decided (organizers said "find out yourselves")
 
-1. **Several matching rules.** The spec never says how several matched rules with different decisions combine into one decision and one `reason_codes` list. Our default, kept in one function, `combine()` in `src/evaluator.js`, so it's easy to change:
-   - decision = the most severe matched decision, DECLINE > HOLD > APPROVE; the default if nothing matched;
-   - reason_codes = the reasons of the matched rules in evaluation order, de-duplicated, with `NONE` dropped unless it's the only one; `[default.reason]` if nothing matched.
-2. The statement mentions a **"Night Watch Participant Guidelines"** document that isn't in the zip. Ask for it.
-3. Does a duplicate delivery always have a byte-identical `received_at`? We ignore `received_at` when comparing payloads.
+All gaps are resolved in **`docs/ANALYSIS.md` §7 (D1–D11)**, with evidence. The two that matter most:
+- **D1 several rules match:** the most severe decision wins, DECLINE > HOLD > APPROVE; the default if nothing matched.
+- **D2 reason codes:** reasons of all matched rules in evaluation order, each code once, `NONE` dropped unless it's the only one; `[default.reason]` if nothing matched.
+
+Both live in one function, `combine()` in `src/evaluator.js`.
 
 ## 5. Definition of done (before 21:40)
 
@@ -104,7 +109,7 @@ server.js ── parse JSON ── validate.js (400 errors) ──► sessions.j
 - [ ] README: setup, stack, architecture, **AI tools used** (a contest rule), team
 - [ ] Render auto-deploy **turned OFF** after the final deploy, so a stray push can't redeploy after 22:00
 - [ ] Render: a paid "Starter" always-on instance, or a free one kept awake by UptimeRobot pinging `/health` every 5 min. A free instance that has fallen asleep takes ~30–60 s to wake, which is longer than the 8 s request limit.
-- [ ] `GROQ_API_KEY` and `GROQ_MODEL` are set in Render environment variables, **never committed**
+- [ ] `GROQ_API_KEYS` (or `GROQ_API_KEY`) and `GROQ_MODEL` are set in Render environment variables, **never committed**. `DEBUG_TOKEN` set only if we demo the debug API.
 
 ## 6. Contest rules that affect our code (from `docs/spec/rulebook.txt` and the Discord announcement)
 
@@ -139,3 +144,20 @@ server.js ── parse JSON ── validate.js (400 errors) ──► sessions.j
 - Money in is always credited, even into a frozen account. HOLD reserves money. FRAUD on a held event releases it; LEGIT captures it, and on an INTERNAL transfer also credits the receiver.
 - Hold capacity counts final HOLDs per Dhaka clock hour of the event `ts`. It never comes back within that hour.
 - Never add fraud checks of our own. Apply the text exactly, even if it looks wrong.
+
+## 9. Advanced features (after P0 passes; they must never change a graded field)
+
+Graded answers decide the Top 40. These features make us **more correct and more robust (P1)** and **impressive in the
+video and in a code walkthrough (P2)**.
+
+| # | Feature | Why judges and the grader care | Priority | Owner |
+|---|---|---|---|---|
+| A1 | **Ensemble rule compiler:** deterministic parser + LLM; if they agree, accept; if they disagree, an adjudication call sees both candidates; outcome words always checked deterministically | fewer mistranslated rules = more marks in 3 dimensions | P1 | Meherab |
+| A2 | **Groq resilience:** several API keys rotated on 429 (`GROQ_API_KEYS=k1,k2,…`), compile cache by text, compile stats | no fallback storms during 48 h of parallel grading | P1 | Meherab |
+| A3 | **Chaos and load replayer:** many nights in parallel with random duplicates, out-of-order waves, drops, 30-request bursts; p50/p95/p99 latency | proves concurrency, ordering and idempotency before the grader does | P1 | Golam |
+| A4 | **Ledger invariant checker:** after every event, available + open holds + debits − credits = opening balance per account; used in all tests, logs a warning in prod | catches money bugs (Ledger + Taka marks) | P1 | Arif |
+| A5 | **Explainable decisions:** the evaluator returns a trace (each leaf: fact, op, expected, actual, true/false); `explanation` is generated from it, e.g. `HOLD by R-ATO-03 (ACCOUNT_TAKEOVER): f.failed_logins_45m=2 ≥ 2 ✓, f.mins_since_sim_swap=15 ≤ 60 ✓` | the spec asks for faithful explanations; looks great in the video | P2 | Emon (trace) + Arif (text) |
+| A6 | **Read-only audit API** (only with header `x-debug-token` = env `DEBUG_TOKEN`; disabled if unset): `GET /debug/sessions/:id` (balances, holds, frozen, history, compiled rules, stored responses), `POST /debug/compile` (English → compiled JSON with the source of each rule) | live demo of the AI part and of the state machine | P2 | Golam (routes) + Arif (snapshot) + Meherab (compile) |
+| A7 | **`GET /metrics`**: request counts per type, p50/p95/p99 latency, compile stats (cache/LLM/fallback/agreed), active sessions | shows production-grade thinking | P2 | Golam |
+| A8 | **Video and README:** architecture diagram, decision log summary (ANALYSIS §7), 3-minute demo script (replay → debug state → compile endpoint → metrics) | tie-break, walkthrough readiness | P2 | Arif |
+

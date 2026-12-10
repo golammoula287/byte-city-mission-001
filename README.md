@@ -161,9 +161,11 @@ docs/PLAN.md, docs/CONTRACTS.md, docs/members/   team plan, module contracts and
 
 AI coding assistants were used, as the contest rules allow. Every member can explain the code.
 
-- **Claude Code (Claude Opus 5.5):** specification analysis, the team plan and module contracts, review of every pull
-  request, and the engine/ledger module with its tests and hand-calculated test nights
-- **Groq-hosted LLM (`<GROQ_MODEL>`):** at runtime, translating the spoken rule texts (see Rule compilation)
-- Golam: *<tools used>*
-- Emon: *<tools used>*
-- Meherab: *<tools used>*
+| Member | Assistant | Used for |
+|---|---|---|
+| Arif | Claude (Claude Code, Claude Opus 5.5) | specification analysis, team plan and module contracts, review of every pull request, the engine/ledger module with its tests and hand-calculated test nights |
+| Emon | Claude | facts, features and evaluator module with its tests |
+| Golam | OpenAI GPT | HTTP, validation and sequencer module with its tests, deployment config |
+| Meherab | OpenAI GPT | rule compiler module with its tests and benchmark |
+
+At runtime the service itself calls a **Groq-hosted LLM (`<GROQ_MODEL>`)** to translate the spoken rule texts (see Rule compilation).

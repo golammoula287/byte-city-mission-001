@@ -10,7 +10,7 @@ Night Watch is Byte City Bank's real-time rule engine. The grader streams every 
 3. turns the risk desk's **spoken-English fraud rules** into exact rules (they can be replaced mid-night) and evaluates them;
 4. returns the one correct decision synchronously.
 
-**Live service:** `https://<render-url>` *(filled in after the final deploy)*
+**Live service:** https://byte-city-mission-001.onrender.com
 
 | Method | Path | Answer |
 |---|---|---|
@@ -38,7 +38,7 @@ npm start                         # http://localhost:3000 (PORT to change)
 ```bash
 npm test                                                     # 91 unit + integration tests, offline
 node test/replay.js docs/spec/night0.json                    # replay a night against localhost
-node test/replay.js test/nights/T-01-ledger-verdicts-freeze.json --base https://<render-url>
+node test/replay.js test/nights/T-01-ledger-verdicts-freeze.json --base https://byte-city-mission-001.onrender.com
 COMPILER_BENCHMARK=1 node test/compiler/run.js             # live accuracy benchmark (reads GROQ_* from .env)
 # PowerShell: $env:COMPILER_BENCHMARK='1'; node test/compiler/run.js
 ```

@@ -219,3 +219,32 @@ test("facts never modify night or event", () => {
   for (const k of require("../src/keywords").KEYWORDS) getFact(n, e, k);
   assert.equal(JSON.stringify({ e, h: n.history }), before);
 });
+
+test("every windowed feature on a card payment", () => {
+  const n = night([
+    cashout("22:40:00", { amount: 15000, agent_id: "AG-1" }),
+    login("22:35:00", false),
+    bill("22:45:00", { amount: 300 }),
+    card("22:52:00", { amount: 60 }),
+    card("22:56:00", { amount: 700 }),
+    transfer("22:58:00", { amount: 2000, counterparty: { account_id: "X-1", bank: "B", name: "N", first_seen: "2026-12-01" } }),
+  ]);
+  const e = card("23:00:00", { amount: 90 });
+  const expect = {
+    "f.card_cnt_5m": 1, "f.card_count_10m": 2, "f.card_txn_15m": 2, "f.card_30m": 2,
+    "f.card_max_30m": 700, "f.card_max_120m": 700, "f.small_card_10m": 1,
+    "f.bills_20m": 1, "f.cashouts_10m": 0, "f.cash_count_60m": 1, "f.agents_90m": 1,
+    "f.out_count_15m": 4, "f.out_count_20m": 5, "f.out_count_25m": 5, "f.out_count_30m": 5,
+    "f.out_sum_15m": 3060, "f.out_sum_90m": 18060, "f.out_sum_30m_inc": 18150,
+    "f.out_new_sum_90m": 0, "f.failed_logins_20m": 0, "f.failed_logins_30m": 1,
+    "f.mins_since_out": 2, "f.tr_max_60m": 2000,
+    "f.dev_big_60m": null, "f.payers_60m": null, // a card payment has no device and no payee
+  };
+  assert.deepEqual(computeFacts(n, e, Object.keys(expect)), expect);
+});
+
+test("every feature in the keyword table is exercised by this file", () => {
+  const src = require("node:fs").readFileSync(__filename, "utf8");
+  const missing = require("../src/keywords").FEATURE_NAMES.filter((k) => !src.includes(`"${k}"`));
+  assert.deepEqual(missing, []);
+});

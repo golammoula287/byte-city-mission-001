@@ -38,13 +38,14 @@ function validFact(fact) {
 
 function validCondition(condition, depth = 1) {
   if (depth > 6 || !condition || typeof condition !== "object" || Array.isArray(condition)) return false;
-  if (exactKeys(condition, ["fact", "op", "value"])) {
+  const missingLeaf = exactKeys(condition, ["fact", "op"]) && condition.op === "is_missing";
+  if (exactKeys(condition, ["fact", "op", "value"]) || missingLeaf) {
     const { fact, op, value } = condition;
     if (typeof fact !== "string" || !validFact(fact) || !OPERATORS.has(op)) return false;
-    if (["gt", "gte", "lt", "lte"].includes(op)) return Number.isSafeInteger(value);
+    if (["gt", "gte", "lt", "lte"].includes(op)) return Number.isInteger(value);
     if (["in", "not_in"].includes(op)) return Array.isArray(value);
     if (op === "contains_any") return Array.isArray(value) && value.every((item) => typeof item === "string");
-    if (op === "is_missing") return value === null || ["string", "number", "boolean"].includes(typeof value);
+    if (op === "is_missing") return true; // Its value is optional and ignored by the language.
     return value === null || ["string", "number", "boolean"].includes(typeof value);
   }
   if (exactKeys(condition, ["all"]) || exactKeys(condition, ["any"])) {

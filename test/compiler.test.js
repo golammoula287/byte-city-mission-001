@@ -1,0 +1,295 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { validateCompiledRule, validCondition } = require("../src/compiler/check");
+const fallback = require("../src/compiler/fallback");
+const llm = require("../src/compiler/llm");
+const compiler = require("../src/compiler");
+const cases = require("./compiler/cases.json");
+
+const valid = {
+  when: { fact: "event.amount", op: "gte", value: 100 },
+  then: { decision: "HOLD", reason: "MULE_ACTIVITY", freeze: false },
+  stop: false
+};
+
+function ruleset(text, id = "r", extra = {}) {
+  return {
+    version: "test",
+    default: { decision: "APPROVE", reason: "NONE" },
+    rules: [{ id, priority: 10, enabled: true, text }, ...(extra.rules || [])]
+  };
+}
+
+test("structural validator accepts official nodes and is_missing without value", () => {
+  assert.equal(validateCompiledRule(valid), true);
+  assert.equal(validateCompiledRule({ ...valid, when: { fact: "event.memo", op: "is_missing" } }), true);
+  assert.equal(validCondition({ all: [] }), true);
+  assert.equal(validCondition({ any: [] }), true);
+  assert.equal(validCondition({ fact: "undefined.failed_logins_10m", op: "gte", value: 2 }), true);
+});
+
+test("structural validator rejects malformed operators, facts, depth, and illegal freeze", () => {
+  assert.equal(validateCompiledRule({ ...valid, when: { fact: "event.not_allowed", op: "eq", value: 1 } }), false);
+  assert.equal(validCondition({ fact: "event.amount", op: "gte", value: "100" }), false);
+  assert.equal(validCondition({ fact: "event.amount", op: "eq", value: 1, extra: true }), false);
+  let deep = { fact: "event.amount", op: "eq", value: 1 };
+  for (let i = 0; i < 6; i += 1) deep = { not: deep };
+  assert.equal(validCondition(deep), false);
+  assert.equal(validateCompiledRule({ ...valid, then: { ...valid.then, decision: "HOLD", freeze: true } }), false);
+});
+
+test("deterministic outcomes and conditions match all hand-authored fixtures exactly", () => {
+  for (const [index, item] of cases.entries()) {
+    assert.deepEqual(fallback.extractOutcome(item.text), {
+      decision: item.expected.then.decision,
+      reason: item.expected.then.reason,
+      freeze: item.expected.then.freeze,
+      stop: item.expected.stop
+    }, `outcome fixture ${index + 1}`);
+    assert.deepEqual(fallback.compileRule(item.text), item.expected, `condition fixture ${index + 1}`);
+    assert.equal(validateCompiledRule(item.expected), true, `structural fixture ${index + 1}`);
+  }
+});
+
+test("R-1 and both R-2 rules translate to the official structures", () => {
+  assert.deepEqual(fallback.compileRule(cases[37].text), cases[37].expected);
+  assert.deepEqual(fallback.compileRule(cases[38].text), cases[38].expected);
+  assert.deepEqual(fallback.compileRule(cases[39].text), cases[39].expected);
+});
+
+test("compileRuleset sorts by priority and code-point ID and preserves disabled rules", async () => {
+  const texts = cases.slice(0, 3);
+  const raw = ruleset(texts[0].text, "z", { rules: [
+    { id: "b", priority: 1, enabled: true, text: texts[1].text },
+    { id: "a", priority: 1, enabled: true, text: texts[2].text },
+    { id: "disabled", priority: 0, enabled: false, text: "never compile me" }
+  ] });
+  const original = structuredClone(raw);
+  const compiled = await compiler.compileRuleset(raw);
+  assert.deepEqual(raw, original);
+  assert.deepEqual(compiled.rules.map(({ id }) => id), ["disabled", "a", "b", "z"]);
+  assert.deepEqual(compiled.rules[0], { id: "disabled", priority: 0, enabled: false, when: null, then: null, stop: false });
+});
+
+test("concurrent ruleset callers share one in-flight batch Groq request", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  let calls = 0;
+  llm.compileBatch = async (items) => {
+    calls += 1;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    return { ok: true, candidate: { rules: [{ id: items[0].id, ...cases[3].expected }] } };
+  };
+  try {
+    const raw = ruleset(cases[3].text, "shared");
+    const [left, right] = await Promise.all([compiler.compileRuleset(raw), compiler.compileRuleset(raw)]);
+    assert.deepEqual(left, right);
+    assert.equal(calls, 1);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("three uncached rules use one batch request and a missing item falls back per rule", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  let calls = 0;
+  llm.compileBatch = async (items) => {
+    calls += 1;
+    assert.equal(items.length, 3);
+    return { ok: true, candidate: { rules: [
+      { id: items[0].id, ...cases[4].expected },
+      { id: items[2].id, ...cases[6].expected }
+    ] } };
+  };
+  try {
+    const raw = ruleset(cases[4].text, "batch-1", { rules: [
+      { id: "batch-2", priority: 20, enabled: true, text: cases[5].text },
+      { id: "batch-3", priority: 30, enabled: true, text: cases[6].text }
+    ] });
+    const debug = await compiler.compileDebug(raw);
+    assert.equal(calls, 1);
+    assert.deepEqual(debug.compiled.rules.map(({ when }) => when), [cases[4].expected.when, cases[5].expected.when, cases[6].expected.when]);
+    assert.equal(debug.perRule.find(({ id }) => id === "batch-2").source, "fallback");
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("provider concurrency is capped at four simultaneous ruleset batches", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  let active = 0;
+  let maximum = 0;
+  llm.compileBatch = async () => {
+    active += 1;
+    maximum = Math.max(maximum, active);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    active -= 1;
+    return null;
+  };
+  try {
+    const jobs = Array.from({ length: 6 }, (_, index) => compiler.compileRuleset(ruleset(`Opaque concurrency case ${index} with unsupported wording.`, `parallel-${index}`)));
+    const results = await Promise.all(jobs);
+    assert.ok(results.every(Boolean));
+    assert.equal(maximum, 4);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("a batch is retried once when a candidate drops a number or quoted literal", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  const text = 'If the transfer rail is "NPSB-712" and the amount is at least 77 Taka, hold it for the analysts as mule activity and keep checking the rest.';
+  const expected = {
+    when: { all: [
+      { fact: "event.rail", op: "eq", value: "NPSB-712" },
+      { fact: "event.amount", op: "gte", value: 77 }
+    ] },
+    then: { decision: "HOLD", reason: "MULE_ACTIVITY", freeze: false },
+    stop: false
+  };
+  let calls = 0;
+  llm.compileBatch = async (items, options = {}) => {
+    calls += 1;
+    if (calls === 1) return { ok: true, candidate: { rules: [{ id: items[0].id, ...{ ...expected, when: { fact: "event.amount", op: "gte", value: 76 } } }] } };
+    assert.ok(options.retryIssues);
+    return { ok: true, candidate: { rules: [{ id: items[0].id, ...expected }] } };
+  };
+  try {
+    const compiled = await compiler.compileRuleset(ruleset(text, "literal-retry"));
+    assert.deepEqual(compiled.rules[0].when, expected.when);
+    assert.equal(calls, 2);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("failed batch translation is not cached, and compiles as an explicit never-match rule", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  let calls = 0;
+  llm.compileBatch = async (items) => {
+    calls += 1;
+    return calls === 1 ? null : { ok: true, candidate: { rules: [{ id: items[0].id, ...cases[5].expected }] } };
+  };
+  try {
+    const raw = ruleset("Opaque rule wording with no supported condition.", "opaque");
+    const first = await compiler.compileRuleset(raw);
+    assert.deepEqual(first.rules[0].when, { any: [] });
+    const second = await compiler.compileRuleset(raw);
+    assert.deepEqual(second.rules[0].when, cases[5].expected.when);
+    assert.equal(calls, 2);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("late provider replies cannot replace the deadline fallback result", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  llm.compileBatch = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5800));
+    return { ok: true, candidate: valid };
+  };
+  try {
+    const compiled = await compiler.compileRuleset(ruleset("Opaque delayed rule wording.", "late"));
+    assert.ok(compiled);
+    assert.deepEqual(compiled.rules[0].when, { any: [] });
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    assert.deepEqual(compiled.rules[0].when, { any: [] });
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("Groq JSON extractor rejects multiple objects and accepts one balanced object", () => {
+  assert.deepEqual(llm.extractSingleObject(`prefix {"when":{"any":[]},"stop":false} suffix`), { when: { any: [] }, stop: false });
+  assert.equal(llm.extractSingleObject(`{"a":1} {"b":2}`), null);
+  assert.equal(llm.extractSingleObject(`{"a":`), null);
+});
+
+test("Groq failures return null without exposing response contents", async () => {
+  const response = await llm.callGroq([], { key: "offline", model: "offline", fetchImpl: async () => ({ ok: false, status: 503 }) });
+  assert.deepEqual(response, { ok: false, status: 503, retryAfterMs: 0 });
+});
+
+test("debug compilation reports each real source and duration without a second inference", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  let calls = 0;
+  llm.compileBatch = async (items) => { calls += 1; return { ok: true, candidate: { rules: items.map((item) => ({ id: item.id, ...cases[7].expected })) } }; };
+  try {
+    const debug = await compiler.compileDebug(ruleset(cases[7].text, "debug"));
+    assert.ok(debug.compiled);
+    assert.equal(debug.perRule[0].id, "debug");
+    assert.ok(["agreed", "fallback", "llm"].includes(debug.perRule[0].source));
+    assert.equal(calls, 1);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});
+
+test("429 opens the Groq circuit and subsequent rules use the deterministic parser", async () => {
+  const original = llm.compileBatch;
+  const priorKey = process.env.GROQ_API_KEY;
+  const priorModel = process.env.GROQ_MODEL;
+  process.env.GROQ_API_KEY = "offline-test-key";
+  process.env.GROQ_MODEL = "offline-test-model";
+  let calls = 0;
+  llm.compileBatch = async () => {
+    calls += 1;
+    return { ok: false, status: 429, retryAfterMs: 60000 };
+  };
+  try {
+    const first = await compiler.compileRuleset(ruleset("Opaque 429 breaker wording for this unique test.", "rate-limited"));
+    assert.ok(first);
+    assert.equal(compiler.getStats().circuitOpen, true);
+    const before = calls;
+    const second = await compiler.compileRuleset(ruleset("Opaque second circuit fallback wording.", "circuit-fallback"));
+    assert.ok(second);
+    assert.equal(calls, before);
+  } finally {
+    llm.compileBatch = original;
+    if (priorKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorKey;
+    if (priorModel === undefined) delete process.env.GROQ_MODEL; else process.env.GROQ_MODEL = priorModel;
+  }
+});

@@ -26,7 +26,7 @@ function extractOutcome(text) {
     ["DORMANT_REACTIVATION", /\bas\s+a\s+dormant\s+reactivation\b/g],
     ["NONE", /\bwith\s+no\s+fraud\s+reason\b/g]
   ].flatMap(([reason, regex]) => [...clean.matchAll(regex)].map(() => reason));
-  const stopTrue = [...clean.matchAll(/\band\s+do\s+not\s+check\s+any\s+further\s+rules\b|\band\s+don't\s+check\s+any\s+further\s+rules\b/g)].length;
+  const stopTrue = [...clean.matchAll(/\b(?:and\s+)?do\s+not\s+check\s+any\s+further\s+rules\b|\b(?:and\s+)?don't\s+check\s+any\s+further\s+rules\b/g)].length;
   const stopFalse = [...clean.matchAll(/\band\s+keep\s+checking\s+the\s+rest\b/g)].length;
   if (decisions.length !== 1 || reasons.length !== 1 || stopTrue + stopFalse !== 1) return null;
   const decision = decisions[0];
@@ -61,6 +61,8 @@ function parseTypedLiteral(text) {
     ["BEFTN", "BEFTN"], ["INTERNAL", "INTERNAL"], ["elderly customers", "ELDERLY"], ["elderly", "ELDERLY"],
     ["aged 60 or more", "60+"], ["FRAUD", "FRAUD"], ["LEGIT", "LEGIT"], ["ONLINE", "ONLINE"], ["POS", "POS"]
   ]);
+  const enumPhrase = value.match(/^sent by\s+(NPSB|BEFTN|RTGS|INTERNAL)$/i);
+  if (enumPhrase) return { ok: true, value: enumPhrase[1].toUpperCase() };
   const normalized = value.toLowerCase();
   if (enumMap.has(normalized)) return { ok: true, value: enumMap.get(normalized) };
   if (/^-?\d+$/.test(value)) return { ok: true, value: Number(value) };
@@ -94,25 +96,27 @@ function cleanCondition(text) {
     .replace(/^(?:three|two|four|five|six|\d+)\s+things?\s+come\s+together\s*:\s*/i, "")
     .replace(/^on top of both of those\s+/i, "")
     .replace(/^once\s+that\s+matches?.*$/is, "")
-    .replace(/[.!?;]+\s*$/g, "")
+    .replace(/[.!?;,]+\s*$/g, "")
     .trim();
 }
 
 const FACT_PHRASES = [
+  [/\bamount percentage of (?:the )?(?:customer's )?monthly average(?: outgoing)?\b/i, "txn.amount_pct_of_monthly_avg"],
   [/\b(?:the\s+)?available balance(?: of (?:the )?(?:source )?account)?\b/i, "account.balance"],
   [/\b(?:the\s+)?(?:Dhaka )?(?:hour|hour of the day)\b/i, "txn.hour"],
   [/\b(?:the\s+)?(?:geo|location) (?:is|matches|equals) (?:the )?(?:customer's|customer’s) (?:home|usual (?:city|location))\b/i, "txn.geo_is_home"],
   [/\b(?:amount as a )?percentage of (?:the )?(?:customer's )?monthly average(?: outgoing)?\b/i, "txn.amount_pct_of_monthly_avg"],
   [/\b(?:payee|beneficiary) (?:they|this customer) (?:has )?never paid before\b/i, "counterparty.is_new"],
+  [/\b(?:this )?(?:payee|beneficiary) is new\b/i, "counterparty.is_new"],
   [/\b(?:calendar )?days? since (?:the )?(?:payee|counterparty) (?:was )?first (?:paid|seen)\b/i, "counterparty.first_seen_days"],
   [/\b(?:the )?(?:payee|counterparty) (?:was )?first paid\b/i, "counterparty.first_seen_days"],
   [/\b(?:payee|counterparty) (?:is )?confirmed fraud(?:ster)?\b/i, "counterparty.confirmed_fraud"],
   [/\bminutes? since (?:the )?(?:payee|beneficiary) (?:was )?added\b/i, "counterparty.mins_since_beneficiary_add"],
   [/\b(?:customer )?(?:last )?added this payee\b/i, "counterparty.mins_since_beneficiary_add"],
-  [/\b(?:customer's|customer’s) (?:latest )?SIM (?:was )?swapped\b/i, "f.mins_since_sim_swap"],
+  [/\b(?:(?:customer's|customer’s|their) (?:latest )?)?SIM(?: swap was| (?:was )?swapped?)\b/i, "f.mins_since_sim_swap"],
   [/\bfailed to log in\b|\bfailed logins?\b/i, "__failed_login_count__"],
-  [/\b(?:number of )?outgoing payments?\b/i, "__out_count__"],
   [/\b(?:sum|total amount) of outgoing payments?\b/i, "__out_sum__"],
+  [/\b(?:number of )?outgoing payments?\b/i, "__out_count__"],
   [/\b(?:number of )?card payments?\b/i, "__card_count__"],
   [/\blargest (?:card payment|payment) amount\b/i, "__card_max__"],
   [/\b(?:number of )?MFS cash-outs?\b/i, "__cash_count__"],
@@ -168,9 +172,14 @@ function resolveFeature(marker, text) {
 
 function findFact(text) {
   const normalized = normalizeApostrophes(text);
+  const matches = [];
   for (const [regex, fact] of FACT_PHRASES) {
     const match = regex.exec(normalized);
-    if (match) return { fact: resolveFeature(fact, normalized), index: match.index, match: match[0] };
+    if (match) matches.push({ fact: resolveFeature(fact, normalized), index: match.index, match: match[0] });
+  }
+  if (matches.length) {
+    matches.sort((a, b) => a.index - b.index || b.match.length - a.match.length);
+    return matches[0];
   }
   const unsupported = normalized.match(/\b(?:risk score|risk rating|failed logins? in the last \d+ minutes?|outgoing payments? in the last \d+ minutes?)\b/i);
   if (unsupported) {
@@ -182,6 +191,20 @@ function findFact(text) {
 
 function parseLeaf(text) {
   const original = text.trim().replace(/^(?:and|or|both|either)\s+/i, "").replace(/[.,;!?]+\s*$/g, "").trim();
+  const direct = [
+    [/\b(?:the current )?transfer is to a payee (?:they have|this customer has) never paid before\b|\bit'?s a transfer to a payee (?:they have|this customer has) never paid before\b/i, "counterparty.is_new", true],
+    [/\b(?:a payee|the payee|this payee|payee) (?:they have|this customer has) never paid before\b|\b(?:transfer )?is to a payee (?:they have|this customer has) never paid before\b/i, "counterparty.is_new", true],
+    [/\bit'?s a transfer\b/i, "event.type", "TRANSFER"],
+    [/\belderly customers\b|\bthe customer(?:'s|’s) (?:segment is )?elderly\b|\bthe customer is elderly\b/i, "event.customer.segment", "ELDERLY"],
+    [/\baged 60 or more\b/i, "event.customer.age_band", "60+"],
+    [/\banalysts (?:have )?confirmed (?:(?:this|the) )?payee as a fraudster\b/i, "counterparty.confirmed_fraud", true],
+    [/\b(?:event )?(?:geo|location) (?:exactly )?(?:is|equals|matches) (?:the )?(?:customer's|customer’s) (?:home|usual (?:city|location))\b/i, "txn.geo_is_home", true]
+  ];
+  for (const [pattern, fact, value] of direct) {
+    if (pattern.test(original)) return { fact, op: "eq", value };
+  }
+  const sentBy = original.match(/\b(?:the )?transfer rail is sent by\s+(NPSB|BEFTN|RTGS|INTERNAL)\b/i);
+  if (sentBy) return { fact: "event.rail", op: "eq", value: sentBy[1].toUpperCase() };
   const missing = original.match(/(.+?)\s+is missing or null$/i);
   if (missing) {
     const found = findFact(missing[1]);
@@ -198,9 +221,20 @@ function parseLeaf(text) {
     };
   }
 
+  const leadingBoundary = original.match(/\b(at least|no more than|more than|less than)\s+(-?\d+)\b/i);
+  if (leadingBoundary) {
+    const found = findFact(original);
+    if (found) {
+      const op = /^at least$/i.test(leadingBoundary[1]) ? "gte"
+        : /^no more than$/i.test(leadingBoundary[1]) ? "lte"
+          : /^more than$/i.test(leadingBoundary[1]) ? "gt" : "lt";
+      return { fact: found.fact, op, value: Number(leadingBoundary[2]) };
+    }
+  }
+
   // In this language thresholds may precede the comparison phrase: “swapped 60
   // minutes ago or less”, “failed 2 or more times”, “amount 50000 Taka or more”.
-  const trailingBoundary = original.match(/^(.*?)\s+(?:is\s+)?(-?\d+)(?:\s+(?:taka|minutes?|days?|times?))?\s+(or more|or less|at least|no more than|more than|less than)$/i);
+  const trailingBoundary = original.match(/^(.*?)\s+(?:is\s+)?(-?\d+)(?:\s+(?:taka|minutes?(?:\s+ago)?|(?:calendar\s+)?days?(?:\s+ago)?|times?))?\s+(or more|or less|at least|no more than|more than|less than)$/i);
   if (trailingBoundary) {
     const found = findFact(trailingBoundary[1]);
     if (!found) return null;
@@ -218,7 +252,8 @@ function parseLeaf(text) {
   if (!opMatch) { opMatch = original.match(/\b(no more than|or less)\b/i); if (opMatch) op = "lte"; }
   if (!opMatch) { opMatch = original.match(/\b(more than|greater than)\b/i); if (opMatch) op = "gt"; }
   if (!opMatch) { opMatch = original.match(/\b(less than|fewer than)\b/i); if (opMatch) op = "lt"; }
-  if (!opMatch) { opMatch = original.match(/\b(is|equals|equal to)\b/i); if (opMatch) op = "eq"; }
+  if (!opMatch) { opMatch = original.match(/\b(is\s+equal to|is\s+sent by|equals|equal to)\b/i); if (opMatch) op = "eq"; }
+  if (!opMatch) { opMatch = original.match(/\bis\b/i); if (opMatch) op = "eq"; }
   if (!opMatch) return null;
 
   const left = original.slice(0, opMatch.index);
@@ -258,7 +293,7 @@ function parseCondition(source, depth = 1) {
   const grouped = text.match(/^(both|either)\s+(.+)$/i);
   if (grouped) {
     const isAll = grouped[1].toLowerCase() === "both";
-    const pieces = splitTopLevel(grouped[2], isAll ? /\s+and\s+/gi : /\s+or\s+/gi);
+    const pieces = splitTopLevel(grouped[2], isAll ? /\s+and\s+/gi : /\s+or\s+(?!more\b|less\b)/gi);
     if (!pieces) return null;
     const children = pieces.map((part) => parseCondition(part, depth + 1));
     return children.every(Boolean) ? { [isAll ? "all" : "any"]: children } : null;
@@ -273,14 +308,39 @@ function parseCondition(source, depth = 1) {
     const children = pieces.map((part) => parseCondition(part, depth + 1));
     return children.every(Boolean) ? { [isAll ? "all" : "any"]: children } : null;
   }
-  const emptyGroup = text.match(/^(all|any) of an empty list of conditions?, which is (always|never) true$/i);
+  const emptyGroup = text.match(/^(all|any) of an empty list of conditions?(?: are met)?, which is (always|never) true$/i);
   if (emptyGroup) return { [emptyGroup[1].toLowerCase()]: [] };
+  const emptyValues = text.match(/^(.+?)\s+is one of an empty list of values, which is never true$/i);
+  if (emptyValues) {
+    const found = findFact(emptyValues[1]);
+    return found ? { fact: found.fact, op: "in", value: [] } : null;
+  }
+
+  // Resolve explicit OR subexpressions before conjunctions. The desk never uses
+  // bare ambiguous boolean prose; an OR is introduced with “either”.
+  const eitherAt = text.match(/\beither\s+/i);
+  if (eitherAt) {
+    const prefix = text.slice(0, eitherAt.index).replace(/(?:and\s+on top of both of those|and|,)\s*$/i, "").trim();
+    const suffix = text.slice(eitherAt.index + eitherAt[0].length).trim();
+    const orParts = splitTopLevel(suffix, /\s+or\s+(?!more\b|less\b)/gi);
+    if (orParts && orParts.length >= 2) {
+      const left = parseCondition(orParts[0], depth + 1);
+      const rightText = orParts.slice(1).join(" or ");
+      const right = parseCondition(rightText, depth + 1);
+      if (!left || !right) return null;
+      const any = { any: [left, right] };
+      if (!prefix) return any;
+      const before = parseCondition(prefix, depth + 1);
+      return before ? { all: [...(Array.isArray(before.all) ? before.all : [before]), any] } : null;
+    }
+  }
 
   // Plain “A and B” and “A, B, and C” are unambiguous in the published desk
   // conventions. Explicit “either” clauses are parsed recursively as a child.
   const conjunction = splitTopLevel(text, /\s*,\s*(?:and\s+)?|\s+and\s+/gi);
   if (conjunction && conjunction.length > 1) {
-    const children = conjunction.map((part) => parseCondition(part, depth + 1));
+    const normalizedParts = conjunction.map((part) => part.replace(/^on top of both of those\s+/i, "").trim());
+    const children = normalizedParts.map((part) => parseCondition(part, depth + 1));
     return children.every(Boolean) ? { all: children } : null;
   }
 
@@ -314,6 +374,9 @@ function conditionPart(text) {
     let tail = normalized.slice(when.index + when[0].length).trim();
     tail = tail.replace(/\b(?:once that matches?|when this matches?)\b[\s\S]*$/i, "");
     tail = tail.replace(/\b(?:decline it|hold it|approve it)\b[\s\S]*$/i, "");
+    tail = tail.replace(/,?\s+and (?:do not|don't) check any further rules\b[\s\S]*$/i, "");
+    tail = tail.replace(/,?\s+and keep checking the rest\b[\s\S]*$/i, "");
+    tail = tail.replace(/,?\s+(?:and\s+)?(?:do not|don't) check any further rules\b[\s\S]*$/i, "");
     return cleanCondition(tail);
   }
   const ifStart = masked.match(/^\s*if\s+/i);
@@ -323,6 +386,8 @@ function conditionPart(text) {
     if (decision) tail = tail.slice(0, decision.index).replace(/[,;\s]+$/, "");
     return cleanCondition(tail);
   }
+  const outcome = outsideQuotes(normalized).match(/\b(?:approve it|hold it(?: for the analysts)?|decline it)\b/i);
+  if (outcome) return cleanCondition(normalized.slice(0, outcome.index).replace(/[,;\s]+$/, ""));
   return cleanCondition(normalized);
 }
 
@@ -334,10 +399,13 @@ function compileRule(text) {
   // In outcome-first phrasing, the condition starts after “when”; the first clause may name its group.
   const outside = outsideQuotes(normalizeApostrophes(text));
   const whenMatch = outside.match(/\bwhen\b/i);
-  if (whenMatch) condition = cleanCondition(normalizeApostrophes(text).slice(whenMatch.index + whenMatch[0].length).replace(/\bonce that matches?[\s\S]*$/i, ""));
+  if (whenMatch) condition = cleanCondition(normalizeApostrophes(text).slice(whenMatch.index + whenMatch[0].length)
+    .replace(/\bonce that matches?[\s\S]*$/i, "")
+    .replace(/,?\s+and keep checking the rest\b[\s\S]*$/i, "")
+    .replace(/,?\s+(?:and\s+)?(?:do not|don't) check any further rules\b[\s\S]*$/i, ""));
   const parsed = parseCondition(condition);
   if (!parsed) return null;
   return { when: parsed, then: { decision: outcome.decision, reason: outcome.reason, freeze: outcome.freeze }, stop: outcome.stop };
 }
 
-module.exports = { extractOutcome, compileRule, parseCondition, conditionPart, FEATURES, KEYWORDS: Object.keys(DEFINITIONS) };
+module.exports = { extractOutcome, compileRule, parseCondition, conditionPart, parseLeaf, splitTopLevel, FEATURES, KEYWORDS: Object.keys(DEFINITIONS) };

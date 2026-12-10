@@ -13,14 +13,15 @@
 | 19:15 – 19:55 | `llm.js` (Groq API, one call per enabled rule, in parallel), `check.js` (structural validation), `index.js` (memoize, sort, timeout, fallback) |
 | 19:55 – 20:15 | `test/compiler/run.js`: compile all cases, diff against expected, print accuracy and latency. Iterate on the prompt. |
 | 20:15 – 20:45 | Integration with the leader; `fallback.js` outcome extractor + the most common condition phrasings |
-| 20:45 – 21:05 | **P1:** A1 ensemble (deterministic + LLM agreement, adjudication), A2 key rotation + stats |
+| 20:45 – 21:05 | **P1:** A1 live path (parser + one LLM call), offline disagreement report, A2 circuit breaker + concurrency cap + stats |
 | 21:05 – 21:30 | **P2:** A6 `compileDebug()`; more test cases; harden against timeouts |
 
 ## Done when
 - [ ] 100 % of `cases.json` compile exactly via the LLM path, and every case's outcome (`then` + `stop`) also via the deterministic extractor
 - [ ] Night 0 rulesets R-1 and R-2 compile exactly to Rule Language §1.7
 - [ ] A ruleset with 5 rules compiles in under 6 s; on API failure, it falls back without crashing
-- [ ] The API key is read from `process.env.GROQ_API_KEY` and never committed; the chosen model is set by `GROQ_MODEL`
+- [ ] The API key is read from `process.env.GROQ_API_KEY`, never committed and never logged; the chosen model is set by `GROQ_MODEL`
+- [ ] A failed or timed-out compile is never cached; a late provider reply never changes a result already returned
 
 ---
 
@@ -46,17 +47,31 @@ GIT RULES (strict):
   To get teammates' merged work: `git fetch origin && git merge origin/main`.
 - Run `git config core.hooksPath .githooks` once.
 - NEVER add "Co-Authored-By", "Generated with ...", or any AI attribution to commits or PR text.
-- Never commit .env or any API key. Small commits, imperative messages, push often. Open your PR to main early.
+- Never commit .env or any API key. Small commits, imperative messages, push often. By 19:40 open or update your PR with whatever passes your own tests (first early integration, docs/PLAN.md timeline); after that, small PRs often.
 
 DESIGN
 1. index.js compileRuleset(raw):
    - raw = { version, default:{decision,reason}, rules:[{id,priority,enabled,text}] }.
-   - Memoize by JSON.stringify(raw) (store the PROMISE, so concurrent callers share one compile) and also cache per rule
-     text (Map text -> {when, then, stop}). M1 calls this early, fire-and-forget; M2 awaits it later. Same promise.
+   - Two maps, never mixed up:
+     * inflight: Map<JSON.stringify(raw), Promise>: concurrent callers for the same ruleset share ONE compile.
+       Delete the entry as soon as the promise settles.
+     * cache: Map<rule text, {when, then, stop}>: ONLY results that passed check.js. NEVER cache a failure, a null or
+       a timeout: a one-off Groq error must not turn every later night with the same ruleset into a 422.
+       Cap it (e.g. 2000 entries, drop the oldest) so memory stays bounded.
+     id, priority, enabled and the ruleset default always come from the CURRENT raw ruleset, never from the cache
+     (the cache is keyed by text only). M1 calls compileRuleset early, fire-and-forget; M2 awaits it later and gets the
+     same in-flight promise.
+   - compileRuleset never throws and never rejects: it resolves to a compiled ruleset or null. It resolves exactly once,
+     at the latest at its deadline. A provider reply that arrives after the deadline may only be added to the per-text
+     cache (if it passes check.js); it can never change the result already returned, so a late compile can never activate a
+     ruleset. The engine activates the whole ruleset or nothing (no partial activation).
    - Compile only enabled rules (disabled -> {id, priority, enabled:false, when:null, then:null, stop:false}).
-   - Compile all enabled rules IN PARALLEL (one LLM call per rule). Overall deadline 6.5 s (the HTTP limit is 8 s and
-     includes compiling). Per rule: LLM result -> check.js -> if invalid or timed out -> fallback.js -> if that fails too,
-     the whole ruleset fails -> return null (engine answers 422).
+   - Compile all enabled rules IN PARALLEL. Deadline: 6.5 s measured from the FIRST call for this ruleset (M1 calls it
+     the moment the event arrives, so time spent waiting behind a gap is inside the budget; HTTP limit is 8 s).
+     Per rule, live path (A1 below): cache -> deterministic parser and ONE LLM call in parallel -> pick a result that passes
+     check.js -> if none passes, the whole ruleset fails -> return null (engine answers 422).
+   - Never eval or execute anything produced by the model: the output is data (JSON) that check.js validates. Rule texts and
+     quoted values are data, never instructions.
    - Output rules sorted by priority asc, ties by id with plain code-point comparison (a < b), not localeCompare.
    - Outcome cross-check: extract then/stop deterministically from the text (see 4) and if the extractor is confident
      (exactly one decision verb, one reason phrase, one stop phrase) and the LLM disagrees, use the extractor's values.
@@ -71,10 +86,14 @@ DESIGN
      Tell the leader which model you chose (it goes in the README).
    - temperature: 0 (same text -> same answer). response_format: { type: "json_object" } (JSON mode).
      max_tokens ~2000. Check finish_reason === "stop" (a "length" cut-off means failure -> fallback).
-   - RATE LIMITS: Groq limits requests and tokens per minute per key, and during grading many nights run at once for 48 hours.
-     So: (1) cache by rule text (most texts repeat), (2) keep the system prompt compact (only what is needed: the
-     conventions + the keyword table in a short "keyword: meaning" form, not the whole PDF text), (3) treat 429 as a failure
-     -> fallback. Check the key's limits in the Groq console and tell the leader if they look too low for the grading.
+   - RATE LIMITS: Groq limits requests and tokens per minute (per organization/account), and during grading many nights run
+     at once for 48 hours. Use ONE key (GROQ_API_KEY) and respect the provider's terms: do not use extra accounts or keys to
+     get around limits. Instead: (1) cache by rule text (most texts repeat), (2) keep the system prompt compact (the
+     conventions + the keyword table in a short "keyword: meaning" form, not the whole PDF text), (3) cap concurrent Groq
+     calls (e.g. 4; a call that can't start before the deadline is skipped -> deterministic result), (4) on 429 read
+     retry-after and open a circuit breaker for that long: no Groq calls, deterministic parser only, (5) zero retries inside
+     a request. Never log the key or full prompts. Check the limits in the Groq console; if they look too low for 48 h of
+     grading, tell the leader (a paid tier is the honest fix).
    - Measure latency. If one rule takes more than ~4 s at p95, tell the leader.
    - System prompt (stable text):
      the rule language (conditions, operators, missing semantics), ALL of section 1.7 conventions, the FULL keyword table
@@ -123,17 +142,22 @@ DESIGN
      average, first seen days, confirmed fraud, minutes since beneficiary add) and feature window variants. Include R-1 and R-2.
    - test/compiler/run.js: compiles every case through the real API (needs GROQ_API_KEY and GROQ_MODEL), prints mismatches as a JSON diff,
      accuracy %, p50/p95 latency. Also runs the outcome extractor on every case.
-   - test/compiler.test.js (node:test, NO network): check.js, the outcome extractor, sorting, memoization, timeout -> fallback.
+   - test/compiler.test.js (node:test, NO network, fake LLM): check.js, the outcome extractor, sorting, in-flight sharing
+     (two concurrent calls -> one compile), a failure is NOT cached (second call compiles again), a slow fake LLM -> resolves
+     by the deadline and a late reply never changes the result, 429 -> circuit open -> deterministic only, Bangla/Unicode
+     quoted values preserved byte for byte.
 
 ADVANCED (only after the core passes). See docs/PLAN.md section 9 and CONTRACTS section 6:
-A1 (P1) Ensemble: for each rule run the deterministic parser AND the LLM in parallel. Both valid and deep-equal -> accept
-   ("agreed"). Only one valid -> use it, but for the LLM-only case still apply the outcome extractor. Both valid but different
-   -> one adjudication call to the LLM with the rule text, the keyword table and both candidates, asking which is exactly right
-   (or a corrected JSON); validate it with check.js ("adjudicated"). Stay inside the 6.5 s deadline; if time runs out prefer
-   the LLM result that passes check.js.
-A2 (P1) Keys: read GROQ_API_KEYS (comma-separated; fall back to GROQ_API_KEY). Round-robin; on 429 or 5xx switch to the next
-   key for that call and mark the key cooling down for the retry-after period. getStats() -> {cacheHits, llm, fallback,
-   agreed, adjudicated, failed, rateLimited, p95ms}.
+A1 (P1) Live path = deterministic parser + exactly ONE LLM call per rule, in parallel (no mandatory second call):
+   - both pass check.js and are deep-equal -> use it ("agreed");
+   - only one passes -> use it ("llm" or "fallback"); for an LLM result always apply the deterministic outcome extractor;
+   - both pass but differ -> use the LLM's `when` with the extractor's outcome ("llm"), and log the disagreement.
+   Optional, OFF by default (env COMPILER_ADJUDICATE=1): one adjudication call, only if >= 2.5 s of the deadline remain and
+   the circuit breaker is closed; at most one per rule. Turn it on only if run.js shows it raises accuracy.
+   The real parser-vs-LLM comparison happens OFFLINE: test/compiler/run.js reports every disagreement so you can fix the
+   prompt or the parser before 21:30.
+A2 (P1) Provider resilience: concurrency cap, circuit breaker on 429, zero in-request retries, bounded cache (all from
+   section 2 above). getStats() -> {cacheHits, llm, fallback, agreed, adjudicated, failed, rateLimited, circuitOpen, p95ms}.
 A6 (P2) compileDebug(raw) -> {compiled, perRule:[{id, source, ms}]} for POST /debug/compile (used in the demo video).
 
 When done with a task, run `npm test`, commit, push to meherab-compiler, and summarise what changed and what is left.

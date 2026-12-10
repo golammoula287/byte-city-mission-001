@@ -64,7 +64,7 @@ Exactly the JSON the grader sends (Statement §7). After `validateEvent` passes,
   accounts: Set<accountId>,
   balance: Map<accountId, int>,            // AVAILABLE balance (after debits, credits, open holds)
   frozen: Set<accountId>,
-  holds: Map<seq, { accountId, amount, toAccount: accountId|null, open: bool }>,
+  holds: Map<seq, { accountId, amount, toAccount: accountId|null, state: "OPEN"|"RELEASED"|"CAPTURED" }>,
   holdsUsed: Map<"YYYY-MM-DDTHH", int>,    // final HOLDs per Dhaka hour (ts.slice(0,13))
   confirmedFraud: Set<payeeAccountId>,
   ruleset: CompiledRuleset | null,         // live compiled rules (null after failed SESSION_START compile)
@@ -91,9 +91,14 @@ async processEvent(night, event) → { status, body }          // every later ev
 // compiler/index.js
 async compileRuleset(raw) → CompiledRuleset | null   // null = could not compile → engine answers 422
 ```
-- Memoized by `JSON.stringify(raw)` **and** per rule text, so calling it twice costs nothing.
+- Concurrent calls for the same ruleset share one in-flight promise (`JSON.stringify(raw)`); successful per-rule results are
+  cached by rule text. **Failures, nulls and timeouts are never cached.** id/priority/enabled/default always come from the
+  current `raw`.
+- Never throws, never rejects; resolves exactly once (compiled ruleset or `null`) by its deadline. A late provider reply can
+  never change a result already returned.
 - **M1 calls it early** (fire-and-forget) the moment a SESSION_START or RULES_UPDATE arrives, even if it is buffered behind a gap, so the LLM work overlaps the waiting. The engine later awaits the same memoized promise.
-- Must resolve within ~6.5 s total (8 s HTTP limit). On LLM timeout/error it uses the fallback parser; only if that also fails, `null`.
+- Must resolve within ~6.5 s of its **first** call (8 s HTTP limit; M1 calls it on arrival, so gap waiting is inside the budget).
+  Live path per rule: cache → deterministic parser + one Groq call → the result that passes `check.js`; none → `null`.
 - Disabled rules need not be compiled (`when: null`).
 
 ### M2 → M3
@@ -151,7 +156,7 @@ snapshot(night) → plain JSON { sessionId, balances, frozen, holds, holdsUsed, 
 explain(decision, reasons, trace, facts) → string                                                                        // A5
 
 // compiler/index.js (M4)
-getStats() → { cacheHits, llm, fallback, agreed, adjudicated, failed, rateLimited, p95ms }   // A2, A7
+getStats() → { cacheHits, llm, fallback, agreed, adjudicated, failed, rateLimited, circuitOpen, p95ms }   // A2, A7
 compileDebug(raw) → { compiled, perRule: [ { id, source: "cache"|"agreed"|"llm"|"fallback"|"adjudicated", ms } ] }  // A6
 
 // sessions.js (M1)
@@ -161,5 +166,29 @@ getNight(sessionId) → night | undefined   // for /debug only
 Debug routes (A6) and `/metrics` (A7) are served by `server.js`. `/debug/*` answers 404 unless env `DEBUG_TOKEN` is set
 and the request header `x-debug-token` matches it. None of these change `/decide` answers.
 
-Env vars: `PORT`, `GROQ_API_KEYS` (comma-separated, rotated on 429; `GROQ_API_KEY` also accepted), `GROQ_MODEL`,
-`DEBUG_TOKEN` (optional).
+Env vars: `PORT`, `GROQ_API_KEY` (one key), `GROQ_MODEL`, `COMPILER_ADJUDICATE` (optional, default off),
+`DEBUG_TOKEN` (local demo only; **never set on Render**).
+
+## 7. State ownership and the atomic-commit rule (P0)
+
+| State | Written only by | Read by |
+|---|---|---|
+| session record: `slots` (seq state PENDING / PROCESSING / COMPLETED / SKIPPED + stored `{status, body}`), `nextSeq`, `running`, `gapTimer` | `sessions.js` (M1) | `sessions.js`, `/debug` |
+| `night.*` (balances, holds, holdsUsed, frozen, confirmedFraud, ruleset, defaultOutcome, history, decisions) | `engine.js` / `ledger.js` (M2) | `facts.js`, `evaluator.js` (read-only), `snapshot()` |
+| compile caches (in-flight promises, validated per-text results) | `compiler/*` (M4) | `compiler/*` |
+
+- **One execution per session at a time:** `sessions.js` never calls the engine for a session while a call for that session is
+  still running (`running` guard), and never runs a gap timer while a seq is PROCESSING.
+- **A duplicate never executes twice:** while PENDING or PROCESSING it awaits the original's promise; after COMPLETED it gets
+  the stored `{status, body}`. Stored answers are immutable and never recomputed.
+- **Atomic commit:** inside `startNight` / `processEvent`, every `await` (only the compile) happens before the first state
+  change. Everything is computed first, then all mutations are applied in one synchronous block, then the function returns.
+  Nothing between the first and the last mutation may await or throw. If anything throws before that block, `night` is
+  unchanged.
+- **Compile results:** a ruleset is activated whole or not at all, only by the engine, only from the value `compileRuleset`
+  resolved with.
+- **Dependency direction (no cycles):** `server → validate, sessions → engine → ledger, facts, evaluator, compiler`;
+  `facts, evaluator, compiler/check → keywords`. Nothing imports `server` or `sessions`, except tests and `/debug` wiring in `server.js`.
+- Concurrency safety comes from these rules: per-session serialization, the `running` guard and atomic commits. Node being
+  single-threaded is not enough on its own, because every `await` lets other requests run.
+

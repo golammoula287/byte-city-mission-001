@@ -55,32 +55,42 @@ async function main() {
   for (let index = 0; index < samples.length; index += batchSize) batches.push(samples.slice(index, index + batchSize));
   const batchLatencies = [];
   const resultsByIndex = new Map();
+  let compiledBatches = 0;
   const started = performance.now();
-  for (let group = 0; group < batches.length; group += 4) {
-    await Promise.all(batches.slice(group, group + 4).map(async (items, groupOffset) => {
-      const batchNumber = group + groupOffset;
-      const raw = {
-        version: `live-compiler-benchmark-${batchNumber + 1}`,
-        default: { decision: "APPROVE", reason: "NONE" },
-        rules: items.map((item, index) => ({
-          id: `bench-${String(batchNumber * batchSize + index + 1).padStart(3, "0")}`,
-          priority: index + 1,
-          enabled: true,
-          text: item.text
-        }))
-      };
-      const batchStarted = performance.now();
-      const result = await compiler.compileDebug(raw);
-      batchLatencies[batchNumber] = performance.now() - batchStarted;
-      const actualById = new Map((result.compiled && result.compiled.rules || []).map((rule) => [rule.id, rule]));
-      for (const [index, item] of items.entries()) {
-        const id = `bench-${String(batchNumber * batchSize + index + 1).padStart(3, "0")}`;
-        resultsByIndex.set(batchNumber * batchSize + index, {
-          actual: actualById.get(id),
-          provider: result.perRule.find((entry) => entry.id === id)?.source || "missing"
-        });
+  const pauseMs = Math.max(60000, Number(process.env.COMPILER_BENCH_PAUSE_MS) || 60000);
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  for (const [batchNumber, items] of batches.entries()) {
+    if (batchNumber > 0) {
+      process.stderr.write(`Waiting ${Math.ceil(pauseMs / 1000)}s before benchmark batch ${batchNumber + 1}/${batches.length}.\n`);
+      await pause(pauseMs);
+      while (compiler.getStats().circuitOpen) {
+        process.stderr.write("Groq circuit is still open; waiting for its cooldown before the next batch.\n");
+        await pause(5000);
       }
-    }));
+    }
+    const raw = {
+      version: `live-compiler-benchmark-${batchNumber + 1}`,
+      default: { decision: "APPROVE", reason: "NONE" },
+      rules: items.map((item, index) => ({
+        id: `bench-${String(batchNumber * batchSize + index + 1).padStart(3, "0")}`,
+        priority: index + 1,
+        enabled: true,
+        text: item.text
+      }))
+    };
+    const batchStarted = performance.now();
+    const result = await compiler.compileDebug(raw);
+    batchLatencies[batchNumber] = performance.now() - batchStarted;
+    if (result.compiled) compiledBatches += 1;
+    const actualById = new Map((result.compiled && result.compiled.rules || []).map((rule) => [rule.id, rule]));
+    for (const [index, item] of items.entries()) {
+      const id = `bench-${String(batchNumber * batchSize + index + 1).padStart(3, "0")}`;
+      resultsByIndex.set(batchNumber * batchSize + index, {
+        actual: actualById.get(id),
+        provider: result.perRule.find((entry) => entry.id === id)?.source || "missing"
+      });
+    }
+    process.stderr.write(`Finished benchmark batch ${batchNumber + 1}/${batches.length} in ${batchLatencies[batchNumber].toFixed(0)} ms; provider calls so far: ${compiler.getStats().llm}.\n`);
   }
   const elapsed = performance.now() - started;
   const groups = new Map();
@@ -140,7 +150,7 @@ async function main() {
     mismatches
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-  if (!result.compiled || exact !== samples.length) process.exitCode = 1;
+  if (compiledBatches !== batches.length || exact !== samples.length) process.exitCode = 1;
 }
 
 if (require.main === module && process.env.COMPILER_BENCHMARK === "1") {

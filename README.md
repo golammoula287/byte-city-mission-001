@@ -36,10 +36,11 @@ npm start                         # http://localhost:3000 (PORT to change)
 ## Tests
 
 ```bash
-npm test                                                     # 91 unit + integration tests, offline
+npm test                                                     # unit + integration tests, offline
 node test/replay.js docs/spec/night0.json                    # replay a night against localhost
 node test/replay.js test/nights/T-01-ledger-verdicts-freeze.json --base https://<render-url>
-$env:COMPILER_BENCHMARK='1'; node test/compiler/run.js       # reads GROQ_API_KEY and GROQ_MODEL from .env
+COMPILER_BENCHMARK=1 node test/compiler/run.js              # Bash/Zsh; reads GROQ_API_KEY and GROQ_MODEL from .env
+$env:COMPILER_BENCHMARK='1'; node test/compiler/run.js     # PowerShell
 ```
 
 `test/replay.js` sends deliveries the way the grader does: sequential waves one by one, out-of-order waves concurrently in
@@ -153,7 +154,8 @@ docs/PLAN.md, docs/CONTRACTS.md, docs/members/   team plan, module contracts and
 
 - [Node.js](https://nodejs.org/) and its built-in modules (`node:http`, `node:test`, `fetch`)
 - [Groq API](https://console.groq.com/) for LLM inference (model `<GROQ_MODEL>`), called with Node's built-in `fetch`;
-  `groq-sdk` is declared in `package.json` but not used at runtime
+- [dotenv](https://www.npmjs.com/package/dotenv) for loading local `.env` configuration in the server and benchmark
+- `groq-sdk` is declared in `package.json` but not used at runtime
 - [Render](https://render.com/) for hosting
 - The problem pack in `docs/spec/` belongs to RUET CSE Fest 2K27 and is included for reference
 

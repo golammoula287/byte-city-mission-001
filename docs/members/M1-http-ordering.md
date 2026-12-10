@@ -154,7 +154,9 @@ TASKS
    process.on("uncaughtException"/"unhandledRejection") loggers so the process never exits.
    The record is created when a valid SESSION_START is admitted (nextSeq = 1, config stored, so UNKNOWN_ACCOUNT checks work
    immediately). SESSION_START again for an existing session_id: same canon -> duplicate; different -> 409 PAYLOAD_MISMATCH.
-   Sessions are fully isolated and run concurrently. Delete a record 30 minutes after its SESSION_END completed.
+   Sessions are fully isolated and run concurrently. Delete a record 30 minutes after its SESSION_END completed, AND delete
+   any record with no request for 2 hours (nights that never send SESSION_END must not pile up in memory over the 48 h
+   window). One setInterval sweep every 5 minutes is enough; call .unref() on it so it never keeps the process alive.
    Use Map/Set for all state keyed by grader strings (never plain objects), and Object.hasOwn when reading JSON fields
    (validate.js too), so keys like "__proto__" are harmless.
 

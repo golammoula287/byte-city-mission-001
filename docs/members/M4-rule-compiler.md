@@ -57,7 +57,7 @@ DESIGN
        Delete the entry as soon as the promise settles.
      * cache: Map<rule text, {when, then, stop}>: ONLY results that passed check.js. NEVER cache a failure, a null or
        a timeout: a one-off Groq error must not turn every later night with the same ruleset into a 422.
-       Cap it (e.g. 2000 entries, drop the oldest) so memory stays bounded.
+       **Cap it at 2000 entries (drop the oldest)** so memory stays bounded over 48 h of grading.
      id, priority, enabled and the ruleset default always come from the CURRENT raw ruleset, never from the cache
      (the cache is keyed by text only). M1 calls compileRuleset early, fire-and-forget; M2 awaits it later and gets the
      same in-flight promise.
@@ -66,10 +66,15 @@ DESIGN
      cache (if it passes check.js); it can never change the result already returned, so a late compile can never activate a
      ruleset. The engine activates the whole ruleset or nothing (no partial activation).
    - Compile only enabled rules (disabled -> {id, priority, enabled:false, when:null, then:null, stop:false}).
-   - Compile all enabled rules IN PARALLEL. Deadline: 6.5 s measured from the FIRST call for this ruleset (M1 calls it
-     the moment the event arrives, so time spent waiting behind a gap is inside the budget; HTTP limit is 8 s).
-     Per rule, live path (A1 below): cache -> deterministic parser and ONE LLM call in parallel -> pick a result that passes
-     check.js -> if none passes, the whole ruleset fails -> return null (engine answers 422).
+   - Deadline: 6.5 s measured from the FIRST call for this ruleset (M1 calls it the moment the event arrives, so time spent
+     waiting behind a gap overlaps the compile instead of adding to it; HTTP limit is 8 s).
+   - ONE Groq call per RULESET, not per rule (batching): take the enabled rules whose text is not in the cache and send them
+     all in a single request (input: a JSON array of {id, text}; output: a JSON object {"rules":[{id, when, then, stop}, ...]}).
+     Run the deterministic parser on every rule at the same time. Then per rule: cached -> use it; else check the LLM item
+     and the parser result with check.js and pick per A1 below; an item missing or invalid in the LLM reply falls back to the
+     parser for that rule only. If any enabled rule ends with no valid result, the whole ruleset fails -> return null
+     (engine answers 422). One request per ruleset keeps us well under Groq's requests-per-minute limit and is faster than
+     several calls behind the concurrency cap. Raise max_tokens for the batch (about 1500 per rule).
    - Never eval or execute anything produced by the model: the output is data (JSON) that check.js validates. Rule texts and
      quoted values are data, never instructions.
    - Output rules sorted by priority asc, ties by id with plain code-point comparison (a < b), not localeCompare.
@@ -143,21 +148,25 @@ DESIGN
    - test/compiler/run.js: compiles every case through the real API (needs GROQ_API_KEY and GROQ_MODEL), prints mismatches as a JSON diff,
      accuracy %, p50/p95 latency. Also runs the outcome extractor on every case.
    - test/compiler.test.js (node:test, NO network, fake LLM): check.js, the outcome extractor, sorting, in-flight sharing
-     (two concurrent calls -> one compile), a failure is NOT cached (second call compiles again), a slow fake LLM -> resolves
+     (two concurrent calls -> one compile), a 3-rule ruleset makes exactly ONE provider call, a batch reply missing one rule
+     -> that rule falls back to the parser, the cache never exceeds its cap, a failure is NOT cached (second call compiles
+     again), a slow fake LLM -> resolves
      by the deadline and a late reply never changes the result, 429 -> circuit open -> deterministic only, Bangla/Unicode
      quoted values preserved byte for byte.
 
 ADVANCED (only after the core passes). See docs/PLAN.md section 9 and CONTRACTS section 6:
-A1 (P1) Live path = deterministic parser + exactly ONE LLM call per rule, in parallel (no mandatory second call):
+A1 (P1) Live path = deterministic parser for every rule + ONE batched LLM call for the ruleset's uncached rules, in
+   parallel (no mandatory second call). Per rule:
    - both pass check.js and are deep-equal -> use it ("agreed");
    - only one passes -> use it ("llm" or "fallback"); for an LLM result always apply the deterministic outcome extractor;
    - both pass but differ -> use the LLM's `when` with the extractor's outcome ("llm"), and log the disagreement.
    Optional, OFF by default (env COMPILER_ADJUDICATE=1): one adjudication call, only if >= 2.5 s of the deadline remain and
-   the circuit breaker is closed; at most one per rule. Turn it on only if run.js shows it raises accuracy.
+   the circuit breaker is closed; at most one call per ruleset (batch the disagreeing rules). Turn it on only if run.js
+   shows it raises accuracy.
    The real parser-vs-LLM comparison happens OFFLINE: test/compiler/run.js reports every disagreement so you can fix the
    prompt or the parser before 21:30.
-A2 (P1) Provider resilience: concurrency cap, circuit breaker on 429, zero in-request retries, bounded cache (all from
-   section 2 above). getStats() -> {cacheHits, llm, fallback, agreed, adjudicated, failed, rateLimited, circuitOpen, p95ms}.
+A2 (P1) Provider resilience: one batched call per ruleset, concurrency cap, circuit breaker on 429, zero in-request
+   retries, cache capped at 2000 entries (all from section 2 above). getStats() -> {cacheHits, llm, fallback, agreed, adjudicated, failed, rateLimited, circuitOpen, p95ms}.
 A6 (P2) compileDebug(raw) -> {compiled, perRule:[{id, source, ms}]} for POST /debug/compile (used in the demo video).
 
 When done with a task, run `npm test`, commit, push to meherab-compiler, and summarise what changed and what is left.

@@ -9,7 +9,7 @@
 
 | Time | Task |
 |---|---|
-| 18:45 – 18:55 | **Phase 0 (do this first, on your branch `m1-http`):** create every file in CONTRACTS §1 as a stub that exports the agreed function names (they can throw "not implemented"). Create `src/keywords.js` with just the three constant arrays from CONTRACTS §5. Add `@anthropic-ai/sdk` to package.json dependencies. Add `.env.example`. Push to `m1-http`, open a PR titled "Add project skeleton", and ask the leader to merge it right away. Tell the team when it is on `main`. |
+| 18:45 – 18:55 | **Phase 0 (do this first, on your branch `m1-http`):** create every file in CONTRACTS §1 as a stub that exports the agreed function names (they can throw "not implemented"). Create `src/keywords.js` with just the three constant arrays from CONTRACTS §5. Add `groq-sdk` to package.json dependencies. Add `.env.example`. Push to `m1-http`, open a PR titled "Add project skeleton", and ask the leader to merge it right away. Tell the team when it is on `main`. |
 | 18:55 – 19:25 | `validate.js` + `test/validate.test.js` (every error code, every event type) |
 | 19:25 – 20:05 | `sessions.js` + `server.js` `/decide` + `test/sessions.test.js`, using a fake engine (echo ACK) so you don't wait for M2 |
 | 20:05 – 20:15 | `test/replay.js` |
@@ -49,8 +49,8 @@ GIT RULES (strict):
 
 TASKS
 1. Phase 0 (on branch m1-http, first 10 minutes): create stubs for every file in CONTRACTS §1 exporting the agreed names; create
-   src/keywords.js with MONEY_IN, MONEY_OUT, EVENT_TYPES from CONTRACTS §5; add "@anthropic-ai/sdk" to dependencies;
-   add .env.example (ANTHROPIC_API_KEY=, PORT=3000). Keep GET /health -> 200 {"status":"ok"}. Remove the "GET /" route test
+   src/keywords.js with MONEY_IN, MONEY_OUT, EVENT_TYPES from CONTRACTS §5; add "groq-sdk" to dependencies;
+   add .env.example (GROQ_API_KEY=, GROQ_MODEL=, PORT=3000). Keep GET /health -> 200 {"status":"ok"}. Remove the "GET /" route test
    only if it gets in the way. Push to m1-http and open a PR "Add project skeleton" so the leader merges it into main at once.
 
 2. src/validate.js: validateEvent(obj) -> null or {status:400, error}. Checks, in this order:
@@ -130,7 +130,7 @@ TASKS
    two sessions interleaved, 30 concurrent requests in one session processed strictly in seq order.
 
 8. Deploy on Render (Web Service, Node, build "npm install", start "npm start", health check path /health, env
-   ANTHROPIC_API_KEY, instance count 1). Prefer the always-on Starter plan; on the free plan set up UptimeRobot to ping
+   GROQ_API_KEY and GROQ_MODEL, instance count 1). Prefer the always-on Starter plan; on the free plan set up UptimeRobot to ping
    /health every 5 minutes. After the final deploy at 21:40, turn OFF auto-deploy.
 
 When done with a task, run `npm test`, commit, push, and summarise what changed and what is left.

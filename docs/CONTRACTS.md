@@ -18,7 +18,7 @@ src/
   facts.js             M3  getFact / computeFacts
   evaluator.js         M3  evalCondition / evaluate / combine / factKeywords
   compiler/index.js    M4  compileRuleset(raw) (memoized)
-  compiler/llm.js      M4  Claude API call(s)
+  compiler/llm.js      M4  Groq API call(s)
   compiler/fallback.js M4  deterministic parser for the desk's conventions
   compiler/check.js    M4  structural validation of a compiled rule
 test/

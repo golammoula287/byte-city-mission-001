@@ -153,7 +153,7 @@ docs/PLAN.md, docs/CONTRACTS.md, docs/members/   team plan, module contracts and
 ## Credits
 
 - [Node.js](https://nodejs.org/) and its built-in modules (`node:http`, `node:test`, `fetch`)
-- [Groq API](https://console.groq.com/) for LLM inference (model `<GROQ_MODEL>`), called with Node's built-in `fetch`;
+- [Groq API](https://console.groq.com/) for LLM inference (model `openai/gpt-oss-120b`), called with Node's built-in `fetch`;
 - [dotenv](https://www.npmjs.com/package/dotenv) for loading local `.env` configuration in the server and benchmark
 - `groq-sdk` is declared in `package.json` but not used at runtime
 - [Render](https://render.com/) for hosting
@@ -170,4 +170,4 @@ AI coding assistants were used, as the contest rules allow. Every member can exp
 | Golam | OpenAI GPT | HTTP, validation and sequencer module with its tests, deployment config |
 | Meherab | OpenAI GPT | rule compiler module with its tests and benchmark |
 
-At runtime the service itself calls a **Groq-hosted LLM (`<GROQ_MODEL>`)** to translate the spoken rule texts (see Rule compilation).
+At runtime the service itself calls a **Groq-hosted LLM (`openai/gpt-oss-120b`)** to translate the spoken rule texts (see Rule compilation).

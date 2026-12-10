@@ -9,13 +9,14 @@
 
 | Time | Task |
 |---|---|
-| 18:45 – 18:55 | **Phase 0 (do this first, on your branch `m1-http`):** create every file in CONTRACTS §1 as a stub that exports the agreed function names (they can throw "not implemented"). Create `src/keywords.js` with just the three constant arrays from CONTRACTS §5. Add `groq-sdk` to package.json dependencies. Add `.env.example`. Push to `m1-http`, open a PR titled "Add project skeleton", and ask the leader to merge it right away. Tell the team when it is on `main`. |
-| 18:55 – 19:25 | `validate.js` + `test/validate.test.js` (every error code, every event type) |
-| 19:25 – 20:05 | `sessions.js` + `server.js` `/decide` + `test/sessions.test.js`, using a fake engine (echo ACK) so you don't wait for M2 |
+| 19:00 – 19:10 | **Phase 0 (do this first, on your branch `m1-http`):** create every file in CONTRACTS §1 as a stub that exports the agreed function names (they can throw "not implemented"). Create `src/keywords.js` with just the three constant arrays from CONTRACTS §5. Add `groq-sdk` to package.json dependencies. Add `.env.example`. Push to `m1-http`, open a PR titled "Add project skeleton", and ask the leader to merge it right away. Tell the team when it is on `main`. |
+| 19:10 – 19:35 | `validate.js` + `test/validate.test.js` (every error code, every event type) |
+| 19:35 – 20:05 | `sessions.js` + `server.js` `/decide` + `test/sessions.test.js`, using a fake engine (echo ACK) so you don't wait for M2 |
 | 20:05 – 20:15 | `test/replay.js` |
 | 20:15 – 20:45 | Integration with the leader: run the Night 0 replay locally |
-| 20:45 – 21:10 | Deploy to Render, replay against the live URL, check latency |
-| 21:10 – 21:40 | Fix bugs, fuzz with garbage bodies, help others |
+| 20:45 – 21:05 | Deploy to Render, replay against the live URL, check latency. **P1:** A3 chaos/load replayer |
+| 21:05 – 21:30 | Fix bugs first. **P2:** A7 `/metrics`, A6 `/debug` routes |
+| 21:30 – 21:40 | Feature freeze, final deploy with the leader, auto-deploy OFF |
 
 ## Done when
 - [ ] All 400/409 codes are correct, and nothing (bad JSON, huge body, wrong types) can crash the process
@@ -32,7 +33,7 @@ You are working in the repo "byte-city-mission-001", a Node.js (>=18, CommonJS, 
 RUET CSE Fest "Night Watch" contest. A grader sends banking events to POST /decide and compares every response field by field.
 Correctness against the spec is everything. Deadline: code freeze 21:40 BST today.
 
-FIRST read, in full: docs/PLAN.md, docs/CONTRACTS.md, then docs/spec/problem_statement.txt sections 5, 6, 7, 8.4 and 10,
+FIRST read, in full: docs/PLAN.md, docs/ANALYSIS.md (its decision log section 7 is BINDING), docs/CONTRACTS.md, then docs/spec/problem_statement.txt sections 5, 6, 7, 8.4 and 10,
 and docs/spec/night0.json. Those documents are the source of truth. If anything below conflicts with them, they win.
 
 I am M1. I own ONLY these files: src/server.js, src/validate.js, src/canonical.js, src/sessions.js, test/replay.js,
@@ -104,8 +105,10 @@ TASKS
    pump(): while pending has nextSeq: take it, run engine (startNight for seq 1 SESSION_START, else processEvent) STRICTLY one
    at a time (await), store {canon,status,body} in done, resolve its waiters, nextSeq++, clearTimeout(gapTimer).
    If after that pending is non-empty (a later seq is waiting) and no gap timer is running: start
-   setTimeout(gapTimeoutMs = config.gap_timeout_ms, default 1500): on fire add nextSeq to givenUp, nextSeq++, gapTimer=null, pump().
-   Each new hole gets a fresh full timer. A late copy of a given-up seq arrives >= 4 s later -> STALE_SEQ.
+   setTimeout(gapTimeoutMs = config.gap_timeout_ms, default 1500). ONE timer per gap (ANALYSIS D4): when it fires, give up
+   EVERY missing seq from nextSeq up to (lowest buffered seq - 1): add each to givenUp, set nextSeq = lowest buffered seq,
+   gapTimer = null, pump(). A later new gap gets a fresh full timer. A late copy of a given-up seq arrives >= 4 s later
+   -> STALE_SEQ.
    The SESSION_START creates the record (nextSeq=1). The grader sends SESSION_START alone and waits for its ACK.
    SESSION_START for an existing session_id: same canon -> duplicate; different -> 409 PAYLOAD_MISMATCH.
    Sessions are fully isolated. Several sessions run at the same time, so never share state between them.
@@ -133,5 +136,16 @@ TASKS
    GROQ_API_KEY and GROQ_MODEL, instance count 1). Prefer the always-on Starter plan; on the free plan set up UptimeRobot to ping
    /health every 5 minutes. After the final deploy at 21:40, turn OFF auto-deploy.
 
-When done with a task, run `npm test`, commit, push, and summarise what changed and what is left.
+ADVANCED (only after tasks 1-8 pass; they must NEVER change a /decide answer). See docs/PLAN.md section 9:
+A3 (P1) test/chaos.js: `node test/chaos.js --base URL --nights 20 --concurrency 10`. Build nights from docs/spec/night0.json and
+   test/nights/*.json, give each a unique session_id, run many at once; randomly duplicate deliveries (same body), shuffle
+   events inside ooo waves, add 30-request bursts. Check every answer equals the expected body, every duplicate equals the
+   first answer, and print p50/p95/p99/max latency. Nothing may exceed 8 s.
+A7 (P2) GET /metrics -> JSON {uptimeSec, requests:{total, byType, byStatus}, latencyMs:{p50,p95,p99,max}, sessionsActive,
+   compiler: compiler.getStats()}. Keep a small ring buffer of latencies, O(1) per request.
+A6 (P2) /debug routes: only if process.env.DEBUG_TOKEN is set AND header x-debug-token matches, otherwise 404.
+   GET /debug/sessions/:id -> engine.snapshot(sessions.getNight(id)); POST /debug/compile (body = a ruleset) ->
+   compiler.compileDebug(body). Read-only; never touch session state.
+
+When done with a task, run `npm test`, commit, push to m1-http, and summarise what changed and what is left.
 ```

@@ -137,3 +137,29 @@ EVENT_TYPES = ["ANALYST_VERDICT","BENEFICIARY_ADD","BILL_PAY","CARD_TXN","DEVICE
                "SIM_SWAP","TRANSFER"]
 ```
 M3 exports these from `src/keywords.js`. M1 creates that file in the Phase 0 skeleton PR (from `m1-http`, merged by the leader) with just these three arrays, so everyone can import them immediately.
+
+## 6. Additions for the advanced features (additive only; nothing above changes)
+
+```js
+// evaluator.js (M3): evaluate() ALSO returns a trace (A5)
+evaluate(ruleset, get) → { matched, matchedRules, decision, reasons, usedDefault,
+                           trace: [ { id, matched: bool, leaves: [ { fact, op, value, actual, result: bool } ] } ] }
+// actual = the fact value read (undefined → null). Only rules that were evaluated appear (stop ends the list).
+
+// engine.js (M2)
+snapshot(night) → plain JSON { sessionId, balances, frozen, holds, holdsUsed, confirmedFraud, ruleset, history, decisions }  // A6
+explain(decision, reasons, trace, facts) → string                                                                        // A5
+
+// compiler/index.js (M4)
+getStats() → { cacheHits, llm, fallback, agreed, adjudicated, failed, rateLimited, p95ms }   // A2, A7
+compileDebug(raw) → { compiled, perRule: [ { id, source: "cache"|"agreed"|"llm"|"fallback"|"adjudicated", ms } ] }  // A6
+
+// sessions.js (M1)
+getNight(sessionId) → night | undefined   // for /debug only
+```
+
+Debug routes (A6) and `/metrics` (A7) are served by `server.js`. `/debug/*` answers 404 unless env `DEBUG_TOKEN` is set
+and the request header `x-debug-token` matches it. None of these change `/decide` answers.
+
+Env vars: `PORT`, `GROQ_API_KEYS` (comma-separated, rotated on 429; `GROQ_API_KEY` also accepted), `GROQ_MODEL`,
+`DEBUG_TOKEN` (optional).

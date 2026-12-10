@@ -8,10 +8,12 @@
 
 | Time | Task |
 |---|---|
-| 18:55 – 19:45 | `engine.js` + `ledger.js` using **fake** compiler/facts/evaluator (hard-code the Night 0 compiled rules from Rule Language §1.7) |
-| 19:45 – 20:15 | `test/engine.test.js` + 3–4 hand-made nights in `test/nights/` (format of `docs/spec/night0.json`) |
-| 20:15 – 20:45 | **Integration:** merge M1 → M3 → M4 → M2 PRs, swap fakes for real modules, Night 0 replay to 100 % |
-| 20:45 – 21:40 | Run all nights live, triage failures to the owners, final merge at 21:40 |
+| 19:10 – 19:55 | `engine.js` + `ledger.js` using **fake** compiler/facts/evaluator (hard-code the Night 0 compiled rules from Rule Language §1.7) |
+| 19:55 – 20:15 | `test/engine.test.js` + 3–4 hand-made nights in `test/nights/` (format of `docs/spec/night0.json`) |
+| 20:15 – 20:45 | **Integration:** review and merge M1 → M3 → M4 → M2 PRs, swap fakes for real modules, Night 0 replay to 100 % |
+| 20:45 – 21:05 | Run all nights live, triage failures to the owners. **P1:** A4 ledger invariant checker |
+| 21:05 – 21:30 | **P2:** A5 explanation from trace, A6 `snapshot()`, A8 README and video script; record the video |
+| 21:30 – 21:40 | Feature freeze, final review and merge, final deploy with Golam, submit the form right after verification |
 
 ## Done when
 - [ ] The 7-step pipeline matches Statement §10.2 exactly, including the "steps 5–7 always follow step 4" rule
@@ -28,7 +30,7 @@ You are working in the repo "byte-city-mission-001", a Node.js (>=18, CommonJS, 
 "Night Watch" contest: a real-time bank fraud rule engine. A grader streams events to POST /decide and compares every response
 field by field. Correctness against the spec is everything. Code freeze 21:40 BST today.
 
-FIRST read, in full: docs/PLAN.md, docs/CONTRACTS.md, docs/spec/problem_statement.txt sections 7, 8, 10 and 11,
+FIRST read, in full: docs/PLAN.md, docs/ANALYSIS.md (its decision log section 7 is BINDING), docs/CONTRACTS.md, docs/spec/problem_statement.txt sections 7, 8, 10 and 11,
 docs/spec/rule_language.txt sections 1.1-1.3, 1.7 (the R-2 example) and 1.8, and docs/spec/night0.json.
 Those documents are the source of truth. If anything below conflicts with them, they win.
 
@@ -102,7 +104,19 @@ NIGHTS: write 3-4 files in test/nights/ in the exact format of docs/spec/night0.
 Compute every expected body BY HAND from the spec, with simple rules written in the desk's English style (Rule Language §1.7).
 Cover: ledger + holds + verdicts; capacity; freeze then later declines; duplicates and an out-of-order wave.
 
-When done with a task, run `npm test`, commit, push, and summarise what changed and what is left.
+ADVANCED (only after the core passes; they must NEVER change a graded field). See docs/PLAN.md section 9:
+A4 (P1) ledger invariant: keep per-account counters (opening, credits, debits incl. captured holds, open holds). After every
+   event assert available == opening + credits - debits - openHolds. Throw in tests (NODE_ENV=test), console.warn in prod.
+A5 (P2) explain(decision, reasons, trace, facts): build the explanation from the evaluator trace, e.g.
+   "HOLD by R-ATO-03 (ACCOUNT_TAKEOVER): f.failed_logins_45m=2 >= 2 true, f.mins_since_sim_swap=15 <= 60 true".
+   For system codes: "DECLINE: available balance 500 < amount 900 (INSUFFICIENT_FUNDS)", "APPROVE: rules said HOLD but
+   this hour's analyst capacity (5) is used up". Faithful to what happened; never invent reasons.
+A6 (P2) snapshot(night) -> plain JSON (Maps/Sets converted) for GET /debug/sessions/:id.
+A8 (P2) README: architecture diagram (from PLAN section 3), decision log summary (ANALYSIS section 7), credits, AI tools,
+   how to run tests/replay/chaos. A 3-minute video script: problem, architecture, live Night 0 replay 100 %, /debug state,
+   /debug/compile turning English into rules, /metrics, how we resolved the spec gaps.
+
+When done with a task, run `npm test`, commit, push to m2-engine, and summarise what changed and what is left.
 ```
 
 ## Integration checklist (20:15)

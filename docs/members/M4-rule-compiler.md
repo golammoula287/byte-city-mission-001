@@ -2,18 +2,19 @@
 
 **Assigned to: Meherab (`meherabmehu`)**
 
-**Branch:** `m4-compiler` · **Owns:** `src/compiler/*`, `test/compiler/*`, `test/compiler.test.js`
+**Branch:** `meherab-compiler` · **Owns:** `src/compiler/*`, `test/compiler/*`, `test/compiler.test.js`
 **Scoring dimensions you carry:** none are graded directly, but every mistranslated rule costs marks in Rule engine (14), Facts (18) and Consequences (12) on every event it touches. A 422 is never the right answer.
 
 ## Your plan
 
 | Time | Task |
 |---|---|
-| 18:55 – 19:10 | `test/compiler/cases.json`: 25+ rule texts in the desk's style with the exact expected compiled JSON (do this first; it's your yardstick) |
-| 19:10 – 19:50 | `llm.js` (Groq API, one call per enabled rule, in parallel), `check.js` (structural validation), `index.js` (memoize, sort, timeout, fallback) |
-| 19:50 – 20:15 | `test/compiler/run.js`: compile all cases, diff against expected, print accuracy and latency. Iterate on the prompt. |
-| 20:15 – 21:00 | `fallback.js`: deterministic parser for the most common phrasings (outcome words, boundaries, "both/either", the feature phrases) |
-| 21:00 – 21:40 | Integration support; harden against timeouts |
+| 19:00 – 19:15 | `test/compiler/cases.json`: 30+ rule texts in the desk's style with the exact expected compiled JSON (do this first; it's your yardstick) |
+| 19:15 – 19:55 | `llm.js` (Groq API, one call per enabled rule, in parallel), `check.js` (structural validation), `index.js` (memoize, sort, timeout, fallback) |
+| 19:55 – 20:15 | `test/compiler/run.js`: compile all cases, diff against expected, print accuracy and latency. Iterate on the prompt. |
+| 20:15 – 20:45 | Integration with the leader; `fallback.js` outcome extractor + the most common condition phrasings |
+| 20:45 – 21:05 | **P1:** A1 ensemble (deterministic + LLM agreement, adjudication), A2 key rotation + stats |
+| 21:05 – 21:30 | **P2:** A6 `compileDebug()`; more test cases; harden against timeouts |
 
 ## Done when
 - [ ] 100 % of `cases.json` compile exactly via the LLM path, and every case's outcome (`then` + `stop`) also via the deterministic extractor
@@ -31,7 +32,7 @@ You are working in the repo "byte-city-mission-001", a Node.js (>=18, CommonJS, 
 each rule text into an exact compiled rule that the evaluator runs. A mistranslated rule silently costs marks on every event
 it touches, so exactness is everything. Code freeze 21:40 BST today.
 
-FIRST read, in full: docs/PLAN.md, docs/CONTRACTS.md, and ALL of docs/spec/rule_language.txt (the language, section 1.7
+FIRST read, in full: docs/PLAN.md, docs/ANALYSIS.md (its decision log section 7 is BINDING), docs/CONTRACTS.md, and ALL of docs/spec/rule_language.txt (the language, section 1.7
 "How the desk speaks", section 1.8 on 422, and the keyword table in section 2), plus docs/spec/night0.json.
 Those documents are the source of truth. If anything below conflicts with them, they win.
 
@@ -40,8 +41,8 @@ test/compiler/*, test/compiler.test.js. Do not edit other files. Implement exact
   async compileRuleset(raw) -> CompiledRuleset | null      (shape in docs/CONTRACTS.md §2)
 
 GIT RULES (strict):
-- Work ONLY on branch m4-compiler: `git fetch origin && git switch -c m4-compiler origin/main`. Push ONLY to m4-compiler
-  (`git push -u origin m4-compiler`). NEVER push to main; code reaches main only through a Pull Request merged by the leader.
+- Work ONLY on branch meherab-compiler: `git fetch origin && git switch -c meherab-compiler origin/main`. Push ONLY to meherab-compiler
+  (`git push -u origin meherab-compiler`). NEVER push to main; code reaches main only through a Pull Request merged by the leader.
   To get teammates' merged work: `git fetch origin && git merge origin/main`.
 - Run `git config core.hooksPath .githooks` once.
 - NEVER add "Co-Authored-By", "Generated with ...", or any AI attribution to commits or PR text.
@@ -124,5 +125,16 @@ DESIGN
      accuracy %, p50/p95 latency. Also runs the outcome extractor on every case.
    - test/compiler.test.js (node:test, NO network): check.js, the outcome extractor, sorting, memoization, timeout -> fallback.
 
-When done with a task, run `npm test`, commit, push to m4-compiler, and summarise what changed and what is left.
+ADVANCED (only after the core passes). See docs/PLAN.md section 9 and CONTRACTS section 6:
+A1 (P1) Ensemble: for each rule run the deterministic parser AND the LLM in parallel. Both valid and deep-equal -> accept
+   ("agreed"). Only one valid -> use it, but for the LLM-only case still apply the outcome extractor. Both valid but different
+   -> one adjudication call to the LLM with the rule text, the keyword table and both candidates, asking which is exactly right
+   (or a corrected JSON); validate it with check.js ("adjudicated"). Stay inside the 6.5 s deadline; if time runs out prefer
+   the LLM result that passes check.js.
+A2 (P1) Keys: read GROQ_API_KEYS (comma-separated; fall back to GROQ_API_KEY). Round-robin; on 429 or 5xx switch to the next
+   key for that call and mark the key cooling down for the retry-after period. getStats() -> {cacheHits, llm, fallback,
+   agreed, adjudicated, failed, rateLimited, p95ms}.
+A6 (P2) compileDebug(raw) -> {compiled, perRule:[{id, source, ms}]} for POST /debug/compile (used in the demo video).
+
+When done with a task, run `npm test`, commit, push to meherab-compiler, and summarise what changed and what is left.
 ```

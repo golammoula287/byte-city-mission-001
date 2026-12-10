@@ -132,7 +132,7 @@ D1 and D2 live in exactly one function, `combine()` in `src/evaluator.js`, so a 
 
 | Risk | Impact | Cover |
 |---|---|---|
-| Free Render instance sleeps; wake-up ≈ 30–60 s > 8 s | every request of a night fails | paid always-on instance (Golam); a monitoring ping is not an uptime guarantee |
+| Free Render instance sleeps after 15 min idle; wake-up takes up to about a minute | first request after an idle gap can exceed 8 s; in-memory state is lost | accepted by the team: we stay on the free plan |
 | Instance restarts (crash/OOM) during the 48 h | in-flight nights lose state | never crash (catch-all, input limits), small memory, clean up ended sessions |
 | Groq rate limit (requests/tokens per minute) during parallel grading | rules fall back → accuracy drops | one key within the provider's terms, validated-only cache by rule text, compact prompt, concurrency cap, circuit breaker on 429, deterministic parser; paid tier if limits are too low (Meherab) |
 | LLM mistranslation | silent wrong decisions and facts | deterministic parser + one Groq call, agreement check, deterministic outcome check; offline disagreement report; 30+ test cases (Meherab) |

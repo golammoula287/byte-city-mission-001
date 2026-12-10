@@ -132,7 +132,7 @@ The organizers asked teams to resolve open points themselves. Every decision, wi
 
 ## Deployment
 
-Render web service from [`render.yaml`](render.yaml): Starter (always-on) plan, **exactly one instance** (state is in
+Render web service on the **free** plan (see [`render.yaml`](render.yaml)), **exactly one instance** (state is in
 memory), `npm ci`, health check `/health`, and `GROQ_API_KEY` / `GROQ_MODEL` as secret environment variables. Auto-deploy
 is turned off after the final deploy, so the evaluated version never changes.
 
